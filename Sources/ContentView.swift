@@ -58,7 +58,9 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            camera.start()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                camera.start()
+            }
         }
         .onDisappear {
             camera.stop()

@@ -112,10 +112,9 @@ final class CameraManager: NSObject, ObservableObject {
             }
         }
 
-        // 靜態高畫質拍照輸出
+        // 靜態高畫質拍照輸出（sessionPreset = .photo 預設即為原生 1200 萬畫素）
         if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
-            photoOutput.isHighResolutionCaptureEnabled = true
         }
 
         // 即時預覽畫面輸出
@@ -133,14 +132,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func bestCameraDevice(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        if position == .back {
-            if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-                return triple
-            }
-            if let dualWide = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) {
-                return dualWide
-            }
-        }
+        // 使用全機型最穩定的原生廣角主鏡頭（1200 萬畫素，避免多鏡頭虛擬裝置在部分 iOS 版本與 preset 衝突）
         return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
     }
 
@@ -251,7 +243,6 @@ final class CameraManager: NSObject, ObservableObject {
             self.updateVideoConnectionOrientation()
 
             let settings = AVCapturePhotoSettings()
-            settings.isHighResolutionPhotoEnabled = true
 
             if let device = self.currentDevice, device.hasFlash {
                 settings.flashMode = self.isFlashOn ? .on : .off
