@@ -444,19 +444,35 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// 供「AI 修復工作坊」或相機存進系統相簿
-    func saveUIImageToPhotoLibrary(_ image: UIImage, toastPrefix: String = "已存進相簿") {
-        guard let jpegData = FilterEngine.shared.renderJPEGData(from: image, quality: 0.96) else {
+    /// 供「修圖／AI 修復工作坊」或相機存進系統相簿（支援透明 PNG 去背匯出）
+    func saveUIImageToPhotoLibrary(
+        _ image: UIImage,
+        asPNG: Bool = false,
+        toastPrefix: String = "已存進相簿"
+    ) {
+        let data: Data?
+        if asPNG {
+            data = FilterEngine.shared.renderPNGData(from: image)
+        } else {
+            data = FilterEngine.shared.renderJPEGData(from: image, quality: 0.96)
+        }
+        guard let imageData = data else {
             showToast("圖片編碼失敗")
             return
         }
         let w = Int(image.size.width * image.scale)
         let h = Int(image.size.height * image.scale)
-        saveJPEGToPhotoLibrary(jpegData, width: w, height: h, previewUIImage: image, toastPrefix: toastPrefix)
+        saveImageDataToPhotoLibrary(
+            imageData,
+            width: w,
+            height: h,
+            previewUIImage: image,
+            toastPrefix: toastPrefix
+        )
     }
 
-    private func saveJPEGToPhotoLibrary(
-        _ jpegData: Data,
+    private func saveImageDataToPhotoLibrary(
+        _ imageData: Data,
         width: Int,
         height: Int,
         previewUIImage: UIImage? = nil,
@@ -474,13 +490,13 @@ final class CameraManager: NSObject, ObservableObject {
 
             PHPhotoLibrary.shared().performChanges({
                 let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: jpegData, options: nil)
+                request.addResource(with: .photo, data: imageData, options: nil)
             }) { [weak self] success, error in
                 DispatchQueue.main.async {
                     self?.isCapturing = false
                     self?.aiProcessingText = nil
                     if success {
-                        if let img = previewUIImage ?? UIImage(data: jpegData) {
+                        if let img = previewUIImage ?? UIImage(data: imageData) {
                             self?.lastSavedThumbnail = img
                             self?.lastCapturedImage = img
                         }

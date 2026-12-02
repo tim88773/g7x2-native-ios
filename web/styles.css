@@ -1105,3 +1105,255 @@ input[type="range"] {
   color: #0a0a0d;
   border-color: var(--pink);
 }
+
+
+/* ===================== Pro 4-Category Photo Editor Styles ===================== */
+.mini-save-btn {
+  border: none;
+  background: var(--pink);
+  color: #0a0a0d;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.compare-container.transparent-bg {
+  background-color: #1c1c24;
+  background-image:
+    linear-gradient(45deg, #2b2b36 25%, transparent 25%),
+    linear-gradient(-45deg, #2b2b36 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2b2b36 75%),
+    linear-gradient(-45deg, transparent 75%, #2b2b36 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+
+.compare-container.paint-mode {
+  cursor: crosshair;
+}
+
+.overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.canvas-mode-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  background: rgba(12, 12, 18, 0.85);
+  border: 1px solid rgba(245, 168, 196, 0.65);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.overlay-bar-group {
+  display: flex;
+  gap: 6px;
+}
+
+.editor-cat-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.cat-tab {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 8px 4px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: 0.16s ease;
+  white-space: nowrap;
+}
+
+.cat-tab.active {
+  background: var(--pink);
+  border-color: var(--pink);
+  color: #0a0a0d;
+}
+
+.cat-panel {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cat-panel.active {
+  display: flex;
+}
+
+.sub-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sub-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.sub-pill {
+  flex: 1 0 auto;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.sub-pill.active {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: #fff;
+}
+
+.sub-panel {
+  display: none;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sub-panel.active {
+  display: flex;
+}
+
+.chip-scroll-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.chip-scroll-row::-webkit-scrollbar {
+  display: none;
+}
+
+.chip-pill {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chip-pill.active {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: #fff;
+}
+
+.action-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mini-action-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-action-btn.active {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
+.mini-action-btn.cta-inline {
+  background: var(--pink);
+  border-color: var(--pink);
+  color: #0a0a0d;
+  font-weight: 800;
+}
+
+.mini-action-btn.muted {
+  color: var(--text-muted);
+}
+
+.slider-item.full-span {
+  grid-column: 1 / -1;
+}
+
+.tool-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* 8-Color HSL Channel Selector */
+.hsl-channel-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 5px;
+}
+
+.hsl-dot-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  border-radius: 10px;
+  padding: 5px 2px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.hsl-dot-btn.active {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: #fff;
+}
+
+.hsl-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+}
+
+.hsl-dot-btn.modified .hsl-swatch {
+  box-shadow: 0 0 0 2px #fff;
+}

@@ -1,10 +1,27 @@
 import {
   BUILTIN_PRESETS,
   CustomPresetManager,
+  HSL_CHANNELS,
   applyHighResFilterPipeline,
+  createDefaultHSL,
+  drawCCDDateStampOnCanvas,
   formatCCDDate,
+  normalizeParams,
   renderLivePreviewFrame,
 } from './filters.js';
+import {
+  BG_MODES,
+  CROP_RATIOS,
+  OUTPAINT_PRESETS,
+  applyAIOutpaint,
+  applyBackgroundReplacement,
+  applyGeometryTransform,
+  applyLocalMaskAdjustment,
+  applyPortraitWarp,
+  applySpotRemoval,
+  createDefaultEditorState,
+  hasGeometryChanges,
+} from './editorEngine.js';
 import { RealESRGANWebEngine } from './realesrgan.js';
 
 const ASPECT_MODES = [
@@ -42,116 +59,267 @@ const state = {
   countdownTimerId: null,
   activePresetId: BUILTIN_PRESETS[0].id,
   activePresetName: BUILTIN_PRESETS[0].name,
-  params: { ...BUILTIN_PRESETS[0].params },
+  params: normalizeParams(BUILTIN_PRESETS[0].params),
   lastCapturedRawCanvas: null,
 
-  // Studio / Photo Editor state
-  studioSourceCanvas: null,  // 匯入或拍攝的原始圖（未套濾鏡／未 AI）
-  studioAIBaseCanvas: null,  // 執行 Real-ESRGAN 後的純 AI 底圖（供隨時自由換濾鏡而不需重算 AI）
-  studioResultCanvas: null,  // 最終呈現與匯出的完成圖（AI底圖或原圖 + 目前濾鏡美肌 + CCD日期）
+  // Pro Studio / Photo Editor state
+  studioSourceCanvas: null,
+  studioAIBaseCanvas: null,
+  studioPreviewCanvas: null,
   studioMode: 'upscale2x',
   studioProcessing: false,
   studioSplitEnabled: true,
   studioHoldOriginal: false,
   compareSplit: 0.5,
+
+  // Active editor tabs & tools
+  activeCat: 'compLight',
+  activeSub: {
+    compLight: 'cropPersp',
+    localRetouch: 'spotHeal',
+    colorStyle: 'wbSat',
+    aiTools: 'aiBgRemove',
+  },
+  activeHslChannel: 'red',
+  healBrushActive: true,
+  pickingFaceAnchor: false,
+
+  editor: createDefaultEditorState(),
 };
 
-// DOM References
+// ==================== DOM References ====================
+const $ = (id) => document.getElementById(id);
+
 const el = {
-  tabCamera: document.getElementById('tabCamera'),
-  tabStudio: document.getElementById('tabStudio'),
-  cameraView: document.getElementById('cameraView'),
-  studioView: document.getElementById('studioView'),
+  tabCamera: $('tabCamera'),
+  tabStudio: $('tabStudio'),
+  cameraView: $('cameraView'),
+  studioView: $('studioView'),
 
-  btnScreenFlash: document.getElementById('btnScreenFlash'),
-  labelScreenFlash: document.getElementById('labelScreenFlash'),
-  btnTimer: document.getElementById('btnTimer'),
-  labelTimer: document.getElementById('labelTimer'),
-  btnAspect: document.getElementById('btnAspect'),
-  btnGrid: document.getElementById('btnGrid'),
-  btnTune: document.getElementById('btnTune'),
-  btnStudioTune: document.getElementById('btnStudioTune'),
+  // Camera
+  btnScreenFlash: $('btnScreenFlash'),
+  labelScreenFlash: $('labelScreenFlash'),
+  btnTimer: $('btnTimer'),
+  labelTimer: $('labelTimer'),
+  btnAspect: $('btnAspect'),
+  btnGrid: $('btnGrid'),
+  btnTune: $('btnTune'),
 
-  viewportWrap: document.getElementById('viewportWrap'),
-  video: document.getElementById('cameraVideo'),
-  previewCanvas: document.getElementById('previewCanvas'),
-  cameraPlaceholder: document.getElementById('cameraPlaceholder'),
-  cameraPlaceholderText: document.getElementById('cameraPlaceholderText'),
-  btnStartCamera: document.getElementById('btnStartCamera'),
-  cameraImportInput: document.getElementById('cameraImportInput'),
-  gridOverlay: document.getElementById('gridOverlay'),
-  faceBoxesLayer: document.getElementById('faceBoxesLayer'),
-  focusRing: document.getElementById('focusRing'),
-  ccdPreviewStamp: document.getElementById('ccdPreviewStamp'),
-  compareBadge: document.getElementById('compareBadge'),
-  countdownOverlay: document.getElementById('countdownOverlay'),
-  countdownNumber: document.getElementById('countdownNumber'),
+  viewportWrap: $('viewportWrap'),
+  video: $('cameraVideo'),
+  previewCanvas: $('previewCanvas'),
+  cameraPlaceholder: $('cameraPlaceholder'),
+  cameraPlaceholderText: $('cameraPlaceholderText'),
+  btnStartCamera: $('btnStartCamera'),
+  cameraImportInput: $('cameraImportInput'),
+  gridOverlay: $('gridOverlay'),
+  faceBoxesLayer: $('faceBoxesLayer'),
+  focusRing: $('focusRing'),
+  ccdPreviewStamp: $('ccdPreviewStamp'),
+  compareBadge: $('compareBadge'),
+  countdownOverlay: $('countdownOverlay'),
+  countdownNumber: $('countdownNumber'),
 
-  btnAutoAI: document.getElementById('btnAutoAI'),
+  btnAutoAI: $('btnAutoAI'),
   zoomBtns: Array.from(document.querySelectorAll('.zoom-btn')),
-  btnCompareHold: document.getElementById('btnCompareHold'),
+  btnCompareHold: $('btnCompareHold'),
 
-  tunePanel: document.getElementById('tunePanel'),
-  btnToggleFace: document.getElementById('btnToggleFace'),
-  btnToggleDate: document.getElementById('btnToggleDate'),
-  btnSavePreset: document.getElementById('btnSavePreset'),
-  btnResetParams: document.getElementById('btnResetParams'),
+  tunePanel: $('tunePanel'),
+  btnToggleFace: $('btnToggleFace'),
+  btnToggleDate: $('btnToggleDate'),
+  btnSavePreset: $('btnSavePreset'),
+  btnResetParams: $('btnResetParams'),
 
-  slIntensity: document.getElementById('slIntensity'),
-  valIntensity: document.getElementById('valIntensity'),
-  slSkinSmooth: document.getElementById('slSkinSmooth'),
-  valSkinSmooth: document.getElementById('valSkinSmooth'),
-  slSharpen: document.getElementById('slSharpen'),
-  valSharpen: document.getElementById('valSharpen'),
-  slBloom: document.getElementById('slBloom'),
-  valBloom: document.getElementById('valBloom'),
-  slExposure: document.getElementById('slExposure'),
-  valExposure: document.getElementById('valExposure'),
-  slEvBias: document.getElementById('slEvBias'),
-  valEvBias: document.getElementById('valEvBias'),
+  slIntensity: $('slIntensity'),
+  valIntensity: $('valIntensity'),
+  slSkinSmooth: $('slSkinSmooth'),
+  valSkinSmooth: $('valSkinSmooth'),
+  slSharpen: $('slSharpen'),
+  valSharpen: $('valSharpen'),
+  slBloom: $('slBloom'),
+  valBloom: $('valBloom'),
+  slExposure: $('slExposure'),
+  valExposure: $('valExposure'),
+  slEvBias: $('slEvBias'),
+  valEvBias: $('valEvBias'),
 
-  presetStrip: document.getElementById('presetStrip'),
-  btnLastThumb: document.getElementById('btnLastThumb'),
-  lastThumbImg: document.getElementById('lastThumbImg'),
-  lastThumbIcon: document.getElementById('lastThumbIcon'),
-  btnShutter: document.getElementById('btnShutter'),
-  btnFlipCamera: document.getElementById('btnFlipCamera'),
+  presetStrip: $('presetStrip'),
+  btnLastThumb: $('btnLastThumb'),
+  lastThumbImg: $('lastThumbImg'),
+  lastThumbIcon: $('lastThumbIcon'),
+  btnShutter: $('btnShutter'),
+  btnFlipCamera: $('btnFlipCamera'),
 
-  // Studio
-  engineDot: document.getElementById('engineDot'),
-  engineLabel: document.getElementById('engineLabel'),
-  studioDimLabel: document.getElementById('studioDimLabel'),
-  studioEmpty: document.getElementById('studioEmpty'),
-  studioFileInput: document.getElementById('studioFileInput'),
-  studioFileInput2: document.getElementById('studioFileInput2'),
-  compareContainer: document.getElementById('compareContainer'),
-  compareBeforeCanvas: document.getElementById('compareBeforeCanvas'),
-  compareAfterCanvas: document.getElementById('compareAfterCanvas'),
-  compareBeforeClip: document.getElementById('compareBeforeClip'),
-  compareDivider: document.getElementById('compareDivider'),
-  compareLeftTag: document.getElementById('compareLeftTag'),
-  compareRightTag: document.getElementById('compareRightTag'),
-  btnToggleSplit: document.getElementById('btnToggleSplit'),
-  btnStudioHoldOrig: document.getElementById('btnStudioHoldOrig'),
-  btnClearAI: document.getElementById('btnClearAI'),
-  studioProgressWrap: document.getElementById('studioProgressWrap'),
-  studioProgressMsg: document.getElementById('studioProgressMsg'),
-  studioProgressPct: document.getElementById('studioProgressPct'),
-  studioProgressFill: document.getElementById('studioProgressFill'),
+  // Studio top & stage
+  engineDot: $('engineDot'),
+  engineLabel: $('engineLabel'),
+  studioDimLabel: $('studioDimLabel'),
+  btnResetAllEdits: $('btnResetAllEdits'),
+  btnSaveStudioTop: $('btnSaveStudioTop'),
+  studioEmpty: $('studioEmpty'),
+  studioFileInput: $('studioFileInput'),
+  studioFileInput2: $('studioFileInput2'),
+  compareContainer: $('compareContainer'),
+  compareBeforeCanvas: $('compareBeforeCanvas'),
+  compareAfterCanvas: $('compareAfterCanvas'),
+  studioOverlayCanvas: $('studioOverlayCanvas'),
+  compareBeforeClip: $('compareBeforeClip'),
+  compareDivider: $('compareDivider'),
+  compareLeftTag: $('compareLeftTag'),
+  compareRightTag: $('compareRightTag'),
+  canvasModeHint: $('canvasModeHint'),
+  btnToggleSplit: $('btnToggleSplit'),
+  btnStudioHoldOrig: $('btnStudioHoldOrig'),
+  studioProgressWrap: $('studioProgressWrap'),
+  studioProgressMsg: $('studioProgressMsg'),
+  studioProgressPct: $('studioProgressPct'),
+  studioProgressFill: $('studioProgressFill'),
+
+  // Category tabs
+  catTabs: Array.from(document.querySelectorAll('.cat-tab')),
+  catPanels: {
+    compLight: $('panelCompLight'),
+    localRetouch: $('panelLocalRetouch'),
+    colorStyle: $('panelColorStyle'),
+    aiTools: $('panelAiTools'),
+  },
+
+  // 1. Composition & Light
+  cropRatioRow: $('cropRatioRow'),
+  btnRotLeft: $('btnRotLeft'),
+  btnRotRight: $('btnRotRight'),
+  btnFlipH: $('btnFlipH'),
+  btnFlipV: $('btnFlipV'),
+  btnResetGeo: $('btnResetGeo'),
+  slStraighten: $('slStraighten'),
+  valStraighten: $('valStraighten'),
+  slPerspV: $('slPerspV'),
+  valPerspV: $('valPerspV'),
+  slPerspH: $('slPerspH'),
+  valPerspH: $('valPerspH'),
+
+  slEdExposure: $('slEdExposure'),
+  valEdExposure: $('valEdExposure'),
+  slEdBrightness: $('slEdBrightness'),
+  valEdBrightness: $('valEdBrightness'),
+  slEdContrast: $('slEdContrast'),
+  valEdContrast: $('valEdContrast'),
+  slEdHighlights: $('slEdHighlights'),
+  valEdHighlights: $('valEdHighlights'),
+  slEdShadows: $('slEdShadows'),
+  valEdShadows: $('valEdShadows'),
+  slEdBloom: $('slEdBloom'),
+  valEdBloom: $('valEdBloom'),
+  slEdSharpen: $('slEdSharpen'),
+  valEdSharpen: $('valEdSharpen'),
+  slEdDenoise: $('slEdDenoise'),
+  valEdDenoise: $('valEdDenoise'),
+
+  // 2. Local & Retouch
+  btnToggleHealBrush: $('btnToggleHealBrush'),
+  btnHealUndo: $('btnHealUndo'),
+  btnHealClear: $('btnHealClear'),
+  slHealSize: $('slHealSize'),
+  valHealSize: $('valHealSize'),
+
+  maskModeRow: $('maskModeRow'),
+  btnMaskOverlay: $('btnMaskOverlay'),
+  btnMaskInvert: $('btnMaskInvert'),
+  btnMaskBrushUndo: $('btnMaskBrushUndo'),
+  btnMaskBrushClear: $('btnMaskBrushClear'),
+  btnMaskReset: $('btnMaskReset'),
+  maskShapeSliders: $('maskShapeSliders'),
+  wrapMaskBrushSize: $('wrapMaskBrushSize'),
+  slMaskBrush: $('slMaskBrush'),
+  valMaskBrush: $('valMaskBrush'),
+  wrapMaskRadius: $('wrapMaskRadius'),
+  slMaskRadius: $('slMaskRadius'),
+  valMaskRadius: $('valMaskRadius'),
+  wrapMaskSplit: $('wrapMaskSplit'),
+  slMaskSplit: $('slMaskSplit'),
+  valMaskSplit: $('valMaskSplit'),
+  slMaskFeather: $('slMaskFeather'),
+  valMaskFeather: $('valMaskFeather'),
+  slLocalExp: $('slLocalExp'),
+  valLocalExp: $('valLocalExp'),
+  slLocalContrast: $('slLocalContrast'),
+  valLocalContrast: $('valLocalContrast'),
+  slLocalTemp: $('slLocalTemp'),
+  valLocalTemp: $('valLocalTemp'),
+  slLocalSat: $('slLocalSat'),
+  valLocalSat: $('valLocalSat'),
+  slLocalClarity: $('slLocalClarity'),
+  valLocalClarity: $('valLocalClarity'),
+
+  btnPickFaceAnchor: $('btnPickFaceAnchor'),
+  btnResetBeauty: $('btnResetBeauty'),
+  slEdSmooth: $('slEdSmooth'),
+  valEdSmooth: $('valEdSmooth'),
+  slEdBrighten: $('slEdBrighten'),
+  valEdBrighten: $('valEdBrighten'),
+  slEdRosy: $('slEdRosy'),
+  valEdRosy: $('valEdRosy'),
+  slEdSlim: $('slEdSlim'),
+  valEdSlim: $('valEdSlim'),
+  slEdEyes: $('slEdEyes'),
+  valEdEyes: $('valEdEyes'),
+
+  // 3. Color & Style
+  slEdTemp: $('slEdTemp'),
+  valEdTemp: $('valEdTemp'),
+  slEdTint: $('slEdTint'),
+  valEdTint: $('valEdTint'),
+  slEdVibrance: $('slEdVibrance'),
+  valEdVibrance: $('valEdVibrance'),
+  slEdSaturation: $('slEdSaturation'),
+  valEdSaturation: $('valEdSaturation'),
+
+  hslChannelRow: $('hslChannelRow'),
+  lblHslHue: $('lblHslHue'),
+  slHslH: $('slHslH'),
+  valHslH: $('valHslH'),
+  slHslS: $('slHslS'),
+  valHslS: $('valHslS'),
+  slHslL: $('slHslL'),
+  valHslL: $('valHslL'),
+  btnResetHslChannel: $('btnResetHslChannel'),
+  btnResetHslAll: $('btnResetHslAll'),
+
+  chkStudioFilter: $('chkStudioFilter'),
+  chkStudioDate: $('chkStudioDate'),
+  btnSavePresetStudio: $('btnSavePresetStudio'),
+  slEdIntensity: $('slEdIntensity'),
+  valEdIntensity: $('valEdIntensity'),
+
+  // 4. Practical AI
+  btnToggleBgRemove: $('btnToggleBgRemove'),
+  bgCustomInput: $('bgCustomInput'),
+  bgModeRow: $('bgModeRow'),
+  slBgSens: $('slBgSens'),
+  valBgSens: $('valBgSens'),
+  slBgFeather: $('slBgFeather'),
+  valBgFeather: $('valBgFeather'),
+  wrapBokehStrength: $('wrapBokehStrength'),
+  slBokeh: $('slBokeh'),
+  valBokeh: $('valBokeh'),
+  btnBgRefineNone: $('btnBgRefineNone'),
+  btnBgRefineKeep: $('btnBgRefineKeep'),
+  btnBgRefineErase: $('btnBgRefineErase'),
+  btnBgRefineReset: $('btnBgRefineReset'),
+
+  outpaintPresetRow: $('outpaintPresetRow'),
   aiModeBtns: Array.from(document.querySelectorAll('.ai-mode-btn')),
-  chkStudioFilter: document.getElementById('chkStudioFilter'),
-  chkStudioDate: document.getElementById('chkStudioDate'),
-  btnRunAI: document.getElementById('btnRunAI'),
-  btnSaveStudio: document.getElementById('btnSaveStudio'),
+  btnRunAI: $('btnRunAI'),
+  btnClearAI: $('btnClearAI'),
 
   // Overlays & Modal
-  screenFlashOverlay: document.getElementById('screenFlashOverlay'),
-  shutterFlashOverlay: document.getElementById('shutterFlashOverlay'),
-  toast: document.getElementById('toast'),
-  savePresetModal: document.getElementById('savePresetModal'),
-  inputPresetName: document.getElementById('inputPresetName'),
-  btnCancelModal: document.getElementById('btnCancelModal'),
-  btnConfirmModal: document.getElementById('btnConfirmModal'),
+  screenFlashOverlay: $('screenFlashOverlay'),
+  shutterFlashOverlay: $('shutterFlashOverlay'),
+  toast: $('toast'),
+  savePresetModal: $('savePresetModal'),
+  inputPresetName: $('inputPresetName'),
+  btnCancelModal: $('btnCancelModal'),
+  btnConfirmModal: $('btnConfirmModal'),
 };
 
 let toastTimer = null;
@@ -170,10 +338,16 @@ function switchTab(tab) {
   el.tabStudio.classList.toggle('active', !isCamera);
   el.cameraView.classList.toggle('active', isCamera);
   el.studioView.classList.toggle('active', !isCamera);
+  if (!isCamera) {
+    el.tunePanel.classList.add('hidden');
+    state.showTune = false;
+    el.btnTune.classList.remove('active');
+  }
   el.chkStudioDate.checked = state.isDateStamp;
   updateEngineBadge();
+  updateCanvasInteractionMode();
   if (!isCamera && state.studioSourceCanvas) {
-    scheduleStudioReRender();
+    scheduleStudioReRender(true);
   }
 }
 
@@ -183,13 +357,11 @@ el.tabStudio.addEventListener('click', () => switchTab('studio'));
 // ==================== Camera Lifecycle ====================
 async function startCamera() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    el.cameraPlaceholderText.textContent = '此瀏覽器或非 HTTPS 環境不支援鏡頭串流，請點右方「匯入照片修圖」直接使用濾鏡與 Real-ESRGAN。';
+    el.cameraPlaceholderText.textContent = '此瀏覽器或非 HTTPS 環境不支援鏡頭串流，請點右方「匯入照片修圖」直接使用全功能修圖與 AI。';
     showToast('請使用 HTTPS 網址開啟相機');
     return;
   }
-
   stopCamera();
-
   try {
     const constraints = {
       audio: false,
@@ -207,7 +379,7 @@ async function startCamera() {
     showToast(state.isFrontCamera ? '已切換前鏡頭' : '已開啟後鏡頭');
   } catch (err) {
     console.error(err);
-    el.cameraPlaceholderText.textContent = '無法存取相機（請允許相機權限），或直接點「匯入照片修圖」使用所有濾鏡與 Real-ESRGAN。';
+    el.cameraPlaceholderText.textContent = '無法存取相機（請允許相機權限），或直接點「匯入照片修圖」使用所有濾鏡與 AI 功能。';
     showToast('相機權限未開啟');
   }
 }
@@ -225,7 +397,7 @@ el.btnFlipCamera.addEventListener('click', () => {
   startCamera();
 });
 
-// ==================== Live Preview Loop & Optional FaceDetector ====================
+// ==================== Live Preview Loop ====================
 const previewCtx = el.previewCanvas.getContext('2d');
 let faceDetector = null;
 let lastFaceCheck = 0;
@@ -283,13 +455,13 @@ async function detectFaces(canvas) {
       el.faceBoxesLayer.appendChild(box);
     }
   } catch {
-    // Ignore unsupported frame errors
+    // ignore
   }
 }
 
 requestAnimationFrame(renderLoop);
 
-// ==================== Toolbar & Viewport Interactions ====================
+// ==================== Camera Toolbar ====================
 el.btnScreenFlash.addEventListener('click', () => {
   state.screenFlashIndex = (state.screenFlashIndex + 1) % SCREEN_FLASH_MODES.length;
   const mode = SCREEN_FLASH_MODES[state.screenFlashIndex];
@@ -323,15 +495,11 @@ el.btnGrid.addEventListener('click', () => {
   el.btnGrid.classList.toggle('active', state.showGrid);
 });
 
-function toggleTunePanel() {
+el.btnTune.addEventListener('click', () => {
   state.showTune = !state.showTune;
   el.tunePanel.classList.toggle('hidden', !state.showTune);
   el.btnTune.classList.toggle('active', state.showTune);
-  el.btnStudioTune.classList.toggle('active', state.showTune);
-}
-
-el.btnTune.addEventListener('click', toggleTunePanel);
-el.btnStudioTune.addEventListener('click', toggleTunePanel);
+});
 
 el.btnAutoAI.addEventListener('click', () => {
   state.autoAI = !state.autoAI;
@@ -346,7 +514,6 @@ el.zoomBtns.forEach((btn) => {
   });
 });
 
-// Press-and-hold Original Compare in Camera
 const setCompare = (active) => {
   state.isComparingOriginal = active;
   el.compareBadge.classList.toggle('hidden', !active);
@@ -356,92 +523,564 @@ el.btnCompareHold.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   setCompare(true);
 });
-window.addEventListener('pointerup', () => {
-  if (state.isComparingOriginal) setCompare(false);
-  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
-});
-window.addEventListener('pointercancel', () => {
-  if (state.isComparingOriginal) setCompare(false);
-  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
-});
 
-// Tap to Focus Visual Ring
 let focusTimeout = null;
 el.previewCanvas.addEventListener('click', (e) => {
   const rect = el.viewportWrap.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-  el.focusRing.style.left = `${x}px`;
-  el.focusRing.style.top = `${y}px`;
+  el.focusRing.style.left = `${e.clientX - rect.left}px`;
+  el.focusRing.style.top = `${e.clientY - rect.top}px`;
   el.focusRing.classList.remove('hidden');
   clearTimeout(focusTimeout);
   focusTimeout = setTimeout(() => el.focusRing.classList.add('hidden'), 1100);
 });
 
-// ==================== Shared Tune Sliders & Custom Presets ====================
+// ==================== Sync All Sliders & UI ====================
 let studioRenderTimer = null;
 function scheduleStudioReRender(immediate = false) {
   if (!state.studioSourceCanvas || state.studioProcessing) return;
   clearTimeout(studioRenderTimer);
   if (immediate) {
-    renderStudioFilteredPreview();
+    renderStudioPreview();
   } else {
-    studioRenderTimer = setTimeout(() => renderStudioFilteredPreview(), 90);
+    studioRenderTimer = setTimeout(() => renderStudioPreview(), 65);
   }
 }
 
-function syncSlidersFromState() {
+function syncAllUIFromState() {
   const p = state.params;
+  const g = state.editor.geometry;
+  const lm = state.editor.localMask;
+  const bg = state.editor.bgRemoval;
+
+  // Camera tune sliders
   el.slIntensity.value = p.intensity;
   el.valIntensity.textContent = `${Math.round(p.intensity * 100)}%`;
-
   el.slSkinSmooth.value = p.skinSmooth;
   el.valSkinSmooth.textContent = `${Math.round(p.skinSmooth * 100)}%`;
-
-  el.slSharpen.value = p.sharpen;
+  el.slSharpen.value = Math.min(0.6, p.sharpen);
   el.valSharpen.textContent = `+${Math.round(p.sharpen * 100)}`;
-
   el.slBloom.value = p.bloom;
   el.valBloom.textContent = `${Math.round(p.bloom * 100)}%`;
-
-  el.slExposure.value = p.exposure;
+  el.slExposure.value = Math.max(-0.4, Math.min(0.7, p.exposure));
   el.valExposure.textContent = `${p.exposure >= 0 ? '+' : ''}${p.exposure.toFixed(2)}`;
-
   el.slEvBias.value = state.evBias;
   el.valEvBias.textContent = `${state.evBias >= 0 ? '+' : ''}${state.evBias.toFixed(1)}`;
+
+  // 1. Geometry & Light
+  el.slStraighten.value = g.straighten;
+  el.valStraighten.textContent = `${g.straighten > 0 ? '+' : ''}${g.straighten.toFixed(1)}°`;
+  el.slPerspV.value = g.perspectiveV;
+  el.valPerspV.textContent = `${g.perspectiveV > 0 ? '+' : ''}${g.perspectiveV}`;
+  el.slPerspH.value = g.perspectiveH;
+  el.valPerspH.textContent = `${g.perspectiveH > 0 ? '+' : ''}${g.perspectiveH}`;
+  el.btnFlipH.classList.toggle('active', g.flipH);
+  el.btnFlipV.classList.toggle('active', g.flipV);
+  renderCropRatioRow();
+
+  el.slEdExposure.value = p.exposure;
+  el.valEdExposure.textContent = `${p.exposure >= 0 ? '+' : ''}${p.exposure.toFixed(2)}`;
+  el.slEdBrightness.value = p.brightness;
+  el.valEdBrightness.textContent = `${p.brightness >= 0 ? '+' : ''}${Math.round(p.brightness * 100)}`;
+  el.slEdContrast.value = p.contrast;
+  el.valEdContrast.textContent = p.contrast.toFixed(2);
+  el.slEdHighlights.value = p.highlights;
+  el.valEdHighlights.textContent = `${p.highlights >= 0 ? '+' : ''}${Math.round(p.highlights * 100)}`;
+  el.slEdShadows.value = p.shadows;
+  el.valEdShadows.textContent = `${p.shadows >= 0 ? '+' : ''}${Math.round(p.shadows * 100)}`;
+  el.slEdBloom.value = p.bloom;
+  el.valEdBloom.textContent = `${Math.round(p.bloom * 100)}%`;
+  el.slEdSharpen.value = p.sharpen;
+  el.valEdSharpen.textContent = `+${Math.round(p.sharpen * 100)}`;
+  el.slEdDenoise.value = p.denoise;
+  el.valEdDenoise.textContent = `${Math.round(p.denoise * 100)}%`;
+
+  // 2. Heal, Local Mask & Beauty
+  el.slHealSize.value = state.editor.heal.brushSize;
+  el.valHealSize.textContent = `${Math.round(state.editor.heal.brushSize * 1000)}%`;
+  el.btnToggleHealBrush.classList.toggle('active', state.healBrushActive);
+  el.btnToggleHealBrush.textContent = state.healBrushActive ? '🖌 筆刷塗抹移除：開' : '🖌 筆刷塗抹移除：關';
+
+  Array.from(el.maskModeRow.querySelectorAll('.chip-pill')).forEach((b) => {
+    b.classList.toggle('active', b.dataset.mask === lm.mode);
+  });
+  el.btnMaskOverlay.classList.toggle('active', lm.showOverlay);
+  el.btnMaskInvert.classList.toggle('active', lm.invert);
+  el.btnMaskBrushUndo.classList.toggle('hidden', lm.mode !== 'brush');
+  el.btnMaskBrushClear.classList.toggle('hidden', lm.mode !== 'brush');
+  el.maskShapeSliders.classList.toggle('hidden', lm.mode === 'none');
+  el.wrapMaskBrushSize.classList.toggle('hidden', lm.mode !== 'brush');
+  el.wrapMaskRadius.classList.toggle('hidden', lm.mode !== 'radial');
+  el.wrapMaskSplit.classList.toggle('hidden', lm.mode !== 'linear');
+
+  el.slMaskBrush.value = lm.brushSize;
+  el.valMaskBrush.textContent = `${Math.round(lm.brushSize * 100)}%`;
+  el.slMaskRadius.value = lm.radius;
+  el.valMaskRadius.textContent = `${Math.round(lm.radius * 100)}%`;
+  el.slMaskSplit.value = lm.linearSplit;
+  el.valMaskSplit.textContent = `${Math.round(lm.linearSplit * 100)}%`;
+  el.slMaskFeather.value = lm.feather;
+  el.valMaskFeather.textContent = `${Math.round(lm.feather * 100)}%`;
+
+  el.slLocalExp.value = lm.exposure;
+  el.valLocalExp.textContent = `${lm.exposure >= 0 ? '+' : ''}${lm.exposure.toFixed(2)}`;
+  el.slLocalContrast.value = lm.contrast;
+  el.valLocalContrast.textContent = `${lm.contrast >= 0 ? '+' : ''}${Math.round(lm.contrast * 100)}%`;
+  el.slLocalTemp.value = lm.temp;
+  el.valLocalTemp.textContent = `${lm.temp >= 0 ? '+' : ''}${Math.round(lm.temp * 100)}`;
+  el.slLocalSat.value = lm.saturation;
+  el.valLocalSat.textContent = `${lm.saturation >= 0 ? '+' : ''}${Math.round(lm.saturation * 100)}%`;
+  el.slLocalClarity.value = lm.clarity;
+  el.valLocalClarity.textContent = `${Math.round(lm.clarity * 100)}%`;
+
+  el.btnPickFaceAnchor.classList.toggle('active', state.pickingFaceAnchor);
+  el.slEdSmooth.value = p.skinSmooth;
+  el.valEdSmooth.textContent = `${Math.round(p.skinSmooth * 100)}%`;
+  el.slEdBrighten.value = p.skinBrighten;
+  el.valEdBrighten.textContent = `${Math.round(p.skinBrighten * 100)}%`;
+  el.slEdRosy.value = p.rosyTone;
+  el.valEdRosy.textContent = `${Math.round(p.rosyTone * 100)}%`;
+  el.slEdSlim.value = p.faceSlim;
+  el.valEdSlim.textContent = `${Math.round(p.faceSlim * 100)}%`;
+  el.slEdEyes.value = p.eyeEnlarge;
+  el.valEdEyes.textContent = `${Math.round(p.eyeEnlarge * 100)}%`;
+
+  // 3. Color & HSL
+  el.slEdTemp.value = p.coolTemp;
+  el.valEdTemp.textContent = `${Math.round(p.coolTemp)}K`;
+  el.slEdTint.value = p.pinkTint;
+  el.valEdTint.textContent = `${p.pinkTint >= 0 ? '+' : ''}${Math.round(p.pinkTint)}`;
+  el.slEdVibrance.value = p.vibrance;
+  el.valEdVibrance.textContent = `${p.vibrance >= 0 ? '+' : ''}${Math.round(p.vibrance * 100)}`;
+  el.slEdSaturation.value = p.saturation;
+  el.valEdSaturation.textContent = `${Math.round(p.saturation * 100)}%`;
+  el.slEdIntensity.value = p.intensity;
+  el.valEdIntensity.textContent = `${Math.round(p.intensity * 100)}%`;
+
+  renderHslChannelRow();
+  syncActiveHslSliders();
+
+  // 4. AI Tools
+  el.btnToggleBgRemove.classList.toggle('cta-inline', !bg.enabled);
+  el.btnToggleBgRemove.classList.toggle('active', bg.enabled);
+  el.btnToggleBgRemove.textContent = bg.enabled ? '✂ AI 去背已開啟（點此關閉）' : '✂ 一鍵 AI 去背：關';
+  el.slBgSens.value = bg.sensitivity;
+  el.valBgSens.textContent = `${Math.round(bg.sensitivity * 100)}%`;
+  el.slBgFeather.value = bg.feather;
+  el.valBgFeather.textContent = `${Math.round(bg.feather * 100)}%`;
+  el.slBokeh.value = bg.bokehStrength;
+  el.valBokeh.textContent = `${Math.round(bg.bokehStrength * 100)}%`;
+  el.wrapBokehStrength.classList.toggle('hidden', bg.mode !== 'bokeh');
+  el.btnBgRefineNone.classList.toggle('active', bg.refineMode === 'none');
+  el.btnBgRefineKeep.classList.toggle('active', bg.refineMode === 'keep');
+  el.btnBgRefineErase.classList.toggle('active', bg.refineMode === 'erase');
+  renderBgModeRow();
+  renderOutpaintRow();
 }
 
-el.slIntensity.addEventListener('input', (e) => {
-  state.params.intensity = parseFloat(e.target.value);
-  syncSlidersFromState();
-  scheduleStudioReRender();
+// ==================== Category & Sub-Tab Switching ====================
+el.catTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const cat = tab.dataset.cat;
+    state.activeCat = cat;
+    state.pickingFaceAnchor = false;
+    el.catTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    Object.entries(el.catPanels).forEach(([k, panel]) => {
+      panel.classList.toggle('active', k === cat);
+    });
+    updateCanvasInteractionMode();
+  });
 });
-el.slSkinSmooth.addEventListener('input', (e) => {
-  state.params.skinSmooth = parseFloat(e.target.value);
-  syncSlidersFromState();
-  scheduleStudioReRender();
+
+document.querySelectorAll('.cat-panel').forEach((panel) => {
+  const catKey =
+    panel.id === 'panelCompLight'
+      ? 'compLight'
+      : panel.id === 'panelLocalRetouch'
+      ? 'localRetouch'
+      : panel.id === 'panelColorStyle'
+      ? 'colorStyle'
+      : 'aiTools';
+  const pills = Array.from(panel.querySelectorAll('.sub-pill'));
+  const subPanels = Array.from(panel.querySelectorAll('.sub-panel'));
+  pills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const subId = pill.dataset.sub;
+      state.activeSub[catKey] = subId;
+      state.pickingFaceAnchor = false;
+      pills.forEach((p) => p.classList.toggle('active', p === pill));
+      subPanels.forEach((sp) => {
+        const expected = `sub${subId.charAt(0).toUpperCase()}${subId.slice(1)}`;
+        sp.classList.toggle('active', sp.id === expected);
+      });
+      syncAllUIFromState();
+      updateCanvasInteractionMode();
+    });
+  });
 });
-el.slSharpen.addEventListener('input', (e) => {
-  state.params.sharpen = parseFloat(e.target.value);
-  syncSlidersFromState();
-  scheduleStudioReRender();
-});
-el.slBloom.addEventListener('input', (e) => {
-  state.params.bloom = parseFloat(e.target.value);
-  syncSlidersFromState();
-  scheduleStudioReRender();
-});
-el.slExposure.addEventListener('input', (e) => {
-  state.params.exposure = parseFloat(e.target.value);
-  syncSlidersFromState();
-  scheduleStudioReRender();
-});
+
+// ==================== Dynamic Chip Rows ====================
+function renderCropRatioRow() {
+  el.cropRatioRow.innerHTML = '';
+  for (const r of CROP_RATIOS) {
+    const btn = document.createElement('button');
+    btn.className = `chip-pill ${state.editor.geometry.aspect === r.id ? 'active' : ''}`;
+    btn.textContent = r.label;
+    btn.addEventListener('click', () => {
+      state.editor.geometry.aspect = r.id;
+      renderCropRatioRow();
+      scheduleStudioReRender(true);
+    });
+    el.cropRatioRow.appendChild(btn);
+  }
+}
+
+function renderHslChannelRow() {
+  el.hslChannelRow.innerHTML = '';
+  for (const ch of HSL_CHANNELS) {
+    const val = state.params.hsl[ch.id] || { h: 0, s: 0, l: 0 };
+    const isMod = Math.abs(val.h) > 0.01 || Math.abs(val.s) > 0.01 || Math.abs(val.l) > 0.01;
+    const btn = document.createElement('button');
+    btn.className = `hsl-dot-btn ${state.activeHslChannel === ch.id ? 'active' : ''} ${isMod ? 'modified' : ''}`;
+    btn.innerHTML = `<span class="hsl-swatch" style="background:${ch.color}"></span><span>${ch.label}</span>`;
+    btn.addEventListener('click', () => {
+      state.activeHslChannel = ch.id;
+      renderHslChannelRow();
+      syncActiveHslSliders();
+    });
+    el.hslChannelRow.appendChild(btn);
+  }
+}
+
+function syncActiveHslSliders() {
+  const ch = HSL_CHANNELS.find((c) => c.id === state.activeHslChannel) || HSL_CHANNELS[0];
+  const val = state.params.hsl[ch.id] || { h: 0, s: 0, l: 0 };
+  el.lblHslHue.textContent = `${ch.label}色 · 色相 (Hue)`;
+  el.slHslH.value = val.h;
+  el.valHslH.textContent = `${val.h > 0 ? '+' : ''}${Math.round(val.h)}°`;
+  el.slHslS.value = val.s;
+  el.valHslS.textContent = `${val.s > 0 ? '+' : ''}${Math.round(val.s)}`;
+  el.slHslL.value = val.l;
+  el.valHslL.textContent = `${val.l > 0 ? '+' : ''}${Math.round(val.l)}`;
+}
+
+function renderBgModeRow() {
+  el.bgModeRow.innerHTML = '';
+  for (const m of BG_MODES) {
+    if (m.id === 'none') continue;
+    const btn = document.createElement('button');
+    btn.className = `chip-pill ${state.editor.bgRemoval.enabled && state.editor.bgRemoval.mode === m.id ? 'active' : ''}`;
+    btn.textContent = m.label;
+    btn.addEventListener('click', () => {
+      if (m.id === 'custom' && !state.editor.bgRemoval.customImage) {
+        el.bgCustomInput.click();
+        return;
+      }
+      state.editor.bgRemoval.enabled = true;
+      state.editor.bgRemoval.mode = m.id;
+      syncAllUIFromState();
+      scheduleStudioReRender(true);
+    });
+    el.bgModeRow.appendChild(btn);
+  }
+}
+
+function renderOutpaintRow() {
+  el.outpaintPresetRow.innerHTML = '';
+  for (const op of OUTPAINT_PRESETS) {
+    const btn = document.createElement('button');
+    btn.className = `chip-pill ${state.editor.outpaint.preset === op.id ? 'active' : ''}`;
+    btn.textContent = op.label;
+    btn.addEventListener('click', () => {
+      state.editor.outpaint.preset = op.id;
+      renderOutpaintRow();
+      scheduleStudioReRender(true);
+      if (op.id !== 'none') showToast(`已套用 AI 擴圖：${op.label}`);
+    });
+    el.outpaintPresetRow.appendChild(btn);
+  }
+}
+
+// ==================== Slider & Button Bindings ====================
+const bindParamSlider = (inputEl, key, ensureFilterChecked = true) => {
+  inputEl.addEventListener('input', (e) => {
+    state.params[key] = parseFloat(e.target.value);
+    if (ensureFilterChecked && state.activeTab === 'studio') {
+      el.chkStudioFilter.checked = true;
+    }
+    syncAllUIFromState();
+    scheduleStudioReRender();
+  });
+};
+
+// Camera tune sliders
+bindParamSlider(el.slIntensity, 'intensity');
+bindParamSlider(el.slSkinSmooth, 'skinSmooth');
+bindParamSlider(el.slSharpen, 'sharpen');
+bindParamSlider(el.slBloom, 'bloom');
+bindParamSlider(el.slExposure, 'exposure');
 el.slEvBias.addEventListener('input', (e) => {
   state.evBias = parseFloat(e.target.value);
-  syncSlidersFromState();
+  syncAllUIFromState();
   scheduleStudioReRender();
 });
 
+// 1. Geometry & Light controls
+el.btnRotLeft.addEventListener('click', () => {
+  state.editor.geometry.rotate90 = (state.editor.geometry.rotate90 + 270) % 360;
+  scheduleStudioReRender(true);
+});
+el.btnRotRight.addEventListener('click', () => {
+  state.editor.geometry.rotate90 = (state.editor.geometry.rotate90 + 90) % 360;
+  scheduleStudioReRender(true);
+});
+el.btnFlipH.addEventListener('click', () => {
+  state.editor.geometry.flipH = !state.editor.geometry.flipH;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+});
+el.btnFlipV.addEventListener('click', () => {
+  state.editor.geometry.flipV = !state.editor.geometry.flipV;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+});
+el.btnResetGeo.addEventListener('click', () => {
+  state.editor.geometry = createDefaultEditorState().geometry;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+  showToast('已重設裁切與透視');
+});
+el.slStraighten.addEventListener('input', (e) => {
+  state.editor.geometry.straighten = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+el.slPerspV.addEventListener('input', (e) => {
+  state.editor.geometry.perspectiveV = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+el.slPerspH.addEventListener('input', (e) => {
+  state.editor.geometry.perspectiveH = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+
+bindParamSlider(el.slEdExposure, 'exposure');
+bindParamSlider(el.slEdBrightness, 'brightness');
+bindParamSlider(el.slEdContrast, 'contrast');
+bindParamSlider(el.slEdHighlights, 'highlights');
+bindParamSlider(el.slEdShadows, 'shadows');
+bindParamSlider(el.slEdBloom, 'bloom');
+bindParamSlider(el.slEdSharpen, 'sharpen');
+bindParamSlider(el.slEdDenoise, 'denoise');
+
+// 2. Heal, Local Mask & Portrait Beauty controls
+el.btnToggleHealBrush.addEventListener('click', () => {
+  state.healBrushActive = !state.healBrushActive;
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+});
+el.slHealSize.addEventListener('input', (e) => {
+  state.editor.heal.brushSize = parseFloat(e.target.value);
+  syncAllUIFromState();
+});
+el.btnHealUndo.addEventListener('click', () => {
+  if (state.editor.heal.strokes.length > 0) {
+    state.editor.heal.strokes.pop();
+    scheduleStudioReRender(true);
+    showToast('已復原上一筆污點修補');
+  }
+});
+el.btnHealClear.addEventListener('click', () => {
+  state.editor.heal.strokes = [];
+  scheduleStudioReRender(true);
+  showToast('已清除全部污點移除筆畫');
+});
+
+Array.from(el.maskModeRow.querySelectorAll('.chip-pill')).forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.editor.localMask.mode = btn.dataset.mask;
+    if (btn.dataset.mask !== 'none' && Math.abs(state.editor.localMask.exposure) < 0.01 && Math.abs(state.editor.localMask.saturation) < 0.01) {
+      // 剛開啟遮罩時自動短暫開啟紅區預覽，讓使用者一眼看清範圍
+      state.editor.localMask.showOverlay = true;
+    }
+    syncAllUIFromState();
+    updateCanvasInteractionMode();
+    scheduleStudioReRender(true);
+  });
+});
+
+el.btnMaskOverlay.addEventListener('click', () => {
+  state.editor.localMask.showOverlay = !state.editor.localMask.showOverlay;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+});
+el.btnMaskInvert.addEventListener('click', () => {
+  state.editor.localMask.invert = !state.editor.localMask.invert;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+});
+el.btnMaskBrushUndo.addEventListener('click', () => {
+  if (state.editor.localMask.strokes.length > 0) {
+    state.editor.localMask.strokes.pop();
+    scheduleStudioReRender(true);
+  }
+});
+el.btnMaskBrushClear.addEventListener('click', () => {
+  state.editor.localMask.strokes = [];
+  scheduleStudioReRender(true);
+});
+el.btnMaskReset.addEventListener('click', () => {
+  state.editor.localMask = createDefaultEditorState().localMask;
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+  scheduleStudioReRender(true);
+  showToast('已重設局部遮罩調整');
+});
+
+const bindLocalSlider = (inputEl, key) => {
+  inputEl.addEventListener('input', (e) => {
+    state.editor.localMask[key] = parseFloat(e.target.value);
+    if (state.editor.localMask.mode === 'none') {
+      state.editor.localMask.mode = 'radial';
+    }
+    syncAllUIFromState();
+    scheduleStudioReRender();
+  });
+};
+bindLocalSlider(el.slMaskBrush, 'brushSize');
+bindLocalSlider(el.slMaskRadius, 'radius');
+bindLocalSlider(el.slMaskSplit, 'linearSplit');
+bindLocalSlider(el.slMaskFeather, 'feather');
+bindLocalSlider(el.slLocalExp, 'exposure');
+bindLocalSlider(el.slLocalContrast, 'contrast');
+bindLocalSlider(el.slLocalTemp, 'temp');
+bindLocalSlider(el.slLocalSat, 'saturation');
+bindLocalSlider(el.slLocalClarity, 'clarity');
+
+el.btnPickFaceAnchor.addEventListener('click', () => {
+  state.pickingFaceAnchor = !state.pickingFaceAnchor;
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+  if (state.pickingFaceAnchor) showToast('請在照片上點擊人臉中心');
+});
+el.btnResetBeauty.addEventListener('click', () => {
+  state.params.skinSmooth = 0;
+  state.params.skinBrighten = 0;
+  state.params.rosyTone = 0;
+  state.params.faceSlim = 0;
+  state.params.eyeEnlarge = 0;
+  state.editor.portraitAnchor.customSet = false;
+  syncAllUIFromState();
+  scheduleStudioReRender(true);
+  showToast('已重設人像美顏');
+});
+bindParamSlider(el.slEdSmooth, 'skinSmooth');
+bindParamSlider(el.slEdBrighten, 'skinBrighten');
+bindParamSlider(el.slEdRosy, 'rosyTone');
+bindParamSlider(el.slEdSlim, 'faceSlim');
+bindParamSlider(el.slEdEyes, 'eyeEnlarge');
+
+// 3. Color & HSL controls
+bindParamSlider(el.slEdTemp, 'coolTemp');
+bindParamSlider(el.slEdTint, 'pinkTint');
+bindParamSlider(el.slEdVibrance, 'vibrance');
+bindParamSlider(el.slEdSaturation, 'saturation');
+bindParamSlider(el.slEdIntensity, 'intensity');
+
+const bindHslSlider = (inputEl, prop) => {
+  inputEl.addEventListener('input', (e) => {
+    state.params.hsl[state.activeHslChannel][prop] = parseFloat(e.target.value);
+    el.chkStudioFilter.checked = true;
+    syncActiveHslSliders();
+    renderHslChannelRow();
+    scheduleStudioReRender();
+  });
+};
+bindHslSlider(el.slHslH, 'h');
+bindHslSlider(el.slHslS, 's');
+bindHslSlider(el.slHslL, 'l');
+
+el.btnResetHslChannel.addEventListener('click', () => {
+  state.params.hsl[state.activeHslChannel] = { h: 0, s: 0, l: 0 };
+  syncActiveHslSliders();
+  renderHslChannelRow();
+  scheduleStudioReRender(true);
+});
+el.btnResetHslAll.addEventListener('click', () => {
+  state.params.hsl = createDefaultHSL();
+  syncActiveHslSliders();
+  renderHslChannelRow();
+  scheduleStudioReRender(true);
+  showToast('已重設全部 HSL 單色調整');
+});
+
+// 4. AI Background Removal controls
+el.btnToggleBgRemove.addEventListener('click', () => {
+  state.editor.bgRemoval.enabled = !state.editor.bgRemoval.enabled;
+  if (state.editor.bgRemoval.enabled && state.editor.bgRemoval.mode === 'none') {
+    state.editor.bgRemoval.mode = 'transparent';
+  }
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+  scheduleStudioReRender(true);
+  showToast(state.editor.bgRemoval.enabled ? '已完成一鍵主體去背！可選擇換底或筆刷修邊' : '已關閉去背');
+});
+
+el.bgCustomInput.addEventListener('click', () => {
+  el.bgCustomInput.value = '';
+});
+el.bgCustomInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    state.editor.bgRemoval.customImage = img;
+    state.editor.bgRemoval.enabled = true;
+    state.editor.bgRemoval.mode = 'custom';
+    syncAllUIFromState();
+    scheduleStudioReRender(true);
+    showToast('已套用自訂背景圖片');
+  };
+  img.src = url;
+});
+
+el.slBgSens.addEventListener('input', (e) => {
+  state.editor.bgRemoval.sensitivity = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+el.slBgFeather.addEventListener('input', (e) => {
+  state.editor.bgRemoval.feather = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+el.slBokeh.addEventListener('input', (e) => {
+  state.editor.bgRemoval.bokehStrength = parseFloat(e.target.value);
+  syncAllUIFromState();
+  scheduleStudioReRender();
+});
+
+const setBgRefineMode = (mode) => {
+  state.editor.bgRemoval.refineMode = mode;
+  if (mode !== 'none' && !state.editor.bgRemoval.enabled) {
+    state.editor.bgRemoval.enabled = true;
+  }
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+};
+el.btnBgRefineNone.addEventListener('click', () => setBgRefineMode('none'));
+el.btnBgRefineKeep.addEventListener('click', () => setBgRefineMode('keep'));
+el.btnBgRefineErase.addEventListener('click', () => setBgRefineMode('erase'));
+el.btnBgRefineReset.addEventListener('click', () => {
+  state.editor.bgRemoval.refineStrokes = [];
+  scheduleStudioReRender(true);
+  showToast('已重設去背修邊筆畫');
+});
+
+// Face tracking / Date Stamp / Custom Presets
 el.btnToggleFace.addEventListener('click', () => {
   state.isFaceTracking = !state.isFaceTracking;
   el.btnToggleFace.classList.toggle('active', state.isFaceTracking);
@@ -467,19 +1106,36 @@ el.btnResetParams.addEventListener('click', () => {
     BUILTIN_PRESETS.find((p) => p.id === state.activePresetId) ||
     customStore.presets.find((p) => p.id === state.activePresetId) ||
     BUILTIN_PRESETS[0];
-  state.params = { ...found.params };
+  state.params = normalizeParams(found.params);
   state.evBias = 0;
-  syncSlidersFromState();
+  syncAllUIFromState();
   scheduleStudioReRender(true);
-  showToast('已重設參數');
+  showToast('已重設濾鏡參數');
+});
+
+el.btnResetAllEdits.addEventListener('click', () => {
+  state.editor = createDefaultEditorState();
+  state.studioAIBaseCanvas = null;
+  state.activePresetId = 'original';
+  state.activePresetName = '原圖';
+  state.params = normalizeParams(BUILTIN_PRESETS[BUILTIN_PRESETS.length - 1].params);
+  state.evBias = 0;
+  state.pickingFaceAnchor = false;
+  syncAllUIFromState();
+  renderPresetStrip();
+  updateCanvasInteractionMode();
+  scheduleStudioReRender(true);
+  showToast('已還原至未編輯原圖');
 });
 
 // Save Custom Preset Modal
-el.btnSavePreset.addEventListener('click', () => {
+const openSavePresetModal = () => {
   el.inputPresetName.value = '';
   el.savePresetModal.classList.remove('hidden');
   setTimeout(() => el.inputPresetName.focus(), 50);
-});
+};
+el.btnSavePreset.addEventListener('click', openSavePresetModal);
+el.btnSavePresetStudio.addEventListener('click', openSavePresetModal);
 el.btnCancelModal.addEventListener('click', () => el.savePresetModal.classList.add('hidden'));
 el.btnConfirmModal.addEventListener('click', () => {
   const saved = customStore.save(el.inputPresetName.value, state.params);
@@ -503,10 +1159,9 @@ function renderPresetStrip() {
     btn.addEventListener('click', () => {
       state.activePresetId = preset.id;
       state.activePresetName = preset.name;
-      state.params = { ...preset.params };
-      syncSlidersFromState();
+      state.params = normalizeParams(preset.params);
+      syncAllUIFromState();
       renderPresetStrip();
-      // 若在修圖模式且使用者手動點了非原圖濾鏡，自動勾選套濾鏡並立即更新預覽
       if (state.activeTab === 'studio' && state.studioSourceCanvas) {
         if (preset.id !== 'original') {
           el.chkStudioFilter.checked = true;
@@ -525,8 +1180,8 @@ function renderPresetStrip() {
         customStore.remove(preset.id);
         state.activePresetId = BUILTIN_PRESETS[0].id;
         state.activePresetName = BUILTIN_PRESETS[0].name;
-        state.params = { ...BUILTIN_PRESETS[0].params };
-        syncSlidersFromState();
+        state.params = normalizeParams(BUILTIN_PRESETS[0].params);
+        syncAllUIFromState();
         renderPresetStrip();
         scheduleStudioReRender(true);
         showToast('已刪除自訂配方');
@@ -548,13 +1203,9 @@ el.btnShutter.addEventListener('click', () => {
     cancelCountdown();
     return;
   }
-
   const sec = TIMER_MODES[state.timerIndex];
-  if (sec === 0) {
-    performCapture();
-  } else {
-    startCountdown(sec);
-  }
+  if (sec === 0) performCapture();
+  else startCountdown(sec);
 });
 
 function startCountdown(seconds) {
@@ -563,7 +1214,6 @@ function startCountdown(seconds) {
   el.countdownOverlay.classList.remove('hidden');
   let rem = seconds;
   el.countdownNumber.textContent = String(rem);
-
   state.countdownTimerId = setInterval(() => {
     rem--;
     if (rem <= 0) {
@@ -601,11 +1251,8 @@ async function performCapture() {
 
   let srcW = vw;
   let srcH = vh;
-  if (vw / vh > aspect) {
-    srcW = vh * aspect;
-  } else {
-    srcH = vw / aspect;
-  }
+  if (vw / vh > aspect) srcW = vh * aspect;
+  else srcH = vw / aspect;
   srcW /= state.zoom;
   srcH /= state.zoom;
   const srcX = (vw - srcW) * 0.5;
@@ -621,9 +1268,7 @@ async function performCapture() {
   }
   rCtx.drawImage(el.video, srcX, srcY, srcW, srcH, 0, 0, rawCanvas.width, rawCanvas.height);
 
-  if (useScreenFlash) {
-    el.screenFlashOverlay.classList.add('hidden');
-  }
+  if (useScreenFlash) el.screenFlashOverlay.classList.add('hidden');
 
   state.lastCapturedRawCanvas = rawCanvas;
 
@@ -643,7 +1288,7 @@ async function performCapture() {
     switchTab('studio');
     runStudioAI();
   } else {
-    await exportCanvasImage(filteredCanvas, `FlashCamG7_${Date.now()}.jpg`);
+    await exportCanvasImage(filteredCanvas, `FlashCamG7_${Date.now()}.jpg`, false);
   }
 }
 
@@ -654,7 +1299,7 @@ el.btnLastThumb.addEventListener('click', () => {
   switchTab('studio');
 });
 
-// ==================== Studio / Photo Editor + Real-ESRGAN ====================
+// ==================== Pro Studio Full Pipeline ====================
 function updateEngineBadge() {
   const status = aiEngine.getBackendStatus();
   el.engineDot.className = `status-dot ${status.state}`;
@@ -673,7 +1318,7 @@ function loadFileIntoStudio(file) {
     canvas.getContext('2d').drawImage(img, 0, 0);
     loadCanvasIntoStudio(canvas);
     switchTab('studio');
-    showToast(`已載入照片（${canvas.width}×${canvas.height}），可自由切換濾鏡或執行 AI 強化`);
+    showToast(`已載入照片（${canvas.width}×${canvas.height}）`);
   };
   img.onerror = () => {
     URL.revokeObjectURL(url);
@@ -685,79 +1330,204 @@ function loadFileIntoStudio(file) {
 function loadCanvasIntoStudio(canvas) {
   state.studioSourceCanvas = canvas;
   state.studioAIBaseCanvas = null;
-  state.studioResultCanvas = null;
+  state.studioPreviewCanvas = null;
+  state.editor = createDefaultEditorState();
   state.studioSplitEnabled = true;
   state.studioHoldOriginal = false;
+  state.pickingFaceAnchor = false;
 
   el.studioEmpty.classList.add('hidden');
   el.compareContainer.classList.remove('hidden');
   el.btnClearAI.classList.add('hidden');
   el.btnRunAI.disabled = false;
-  el.btnSaveStudio.classList.remove('hidden');
+  el.btnSaveStudioTop.classList.remove('hidden');
+  el.btnResetAllEdits.classList.remove('hidden');
 
-  renderStudioFilteredPreview();
+  syncAllUIFromState();
+  updateCanvasInteractionMode();
+  renderStudioPreview();
+}
+
+function downscaleCanvas(src, maxEdge) {
+  const scale = Math.min(1, maxEdge / Math.max(src.width, src.height));
+  if (scale >= 0.999) return src;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(src.width * scale));
+  c.height = Math.max(1, Math.round(src.height * scale));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  return c;
 }
 
 /**
- * 即時將目前的濾鏡、美肌、曝光與 CCD 日期套用在「AI 底圖（若有）或原始圖」上，
- * 並同步更新左右滑動比對原圖！
+ * 完整非破壞性修圖管線（可用於即時預覽與全解析匯出）
  */
-function renderStudioFilteredPreview() {
+function runFullEditorPipeline(baseCanvas, options = { maxEdge: null, includeMaskOverlay: true }) {
+  let working = options.maxEdge ? downscaleCanvas(baseCanvas, options.maxEdge) : baseCanvas;
+
+  // 1. AI 擴圖（在原圖基礎上先往外生成延伸邊緣）
+  if (state.editor.outpaint.preset !== 'none') {
+    working = applyAIOutpaint(working, state.editor.outpaint.preset);
+  }
+
+  // 2. 構圖幾何變換（旋轉、翻轉、透視校正、比例裁切）
+  if (hasGeometryChanges(state.editor.geometry)) {
+    working = applyGeometryTransform(working, state.editor.geometry);
+  }
+
+  // 對齊後的原圖參考（供 Before / After 對比）
+  const alignedBefore = working;
+
+  // 3. 污點／雜物移除（筆刷座標對齊當前裁切畫布，所見即所得！）
+  if (state.editor.heal.strokes.length > 0) {
+    working = applySpotRemoval(working, state.editor.heal.strokes);
+  }
+
+  // 4. 人像五官微調（自然瘦臉 / 大眼明眸）
+  if (el.chkStudioFilter.checked && (state.params.faceSlim > 0.01 || state.params.eyeEnlarge > 0.01)) {
+    working = applyPortraitWarp(working, state.params.faceSlim, state.params.eyeEnlarge, state.editor.portraitAnchor);
+  }
+
+  // 5. 光影、白平衡、自然飽和度、HSL 單色、降噪、銳化、人像柔膚提亮與風格濾鏡
+  const useFilter = el.chkStudioFilter.checked;
+  const origPreset = BUILTIN_PRESETS[BUILTIN_PRESETS.length - 1].params;
+  working = applyHighResFilterPipeline(working, useFilter ? state.params : origPreset, {
+    evBias: useFilter ? state.evBias : 0,
+    dateStamp: false,
+  });
+
+  // 6. 局部調整／遮罩（天空、人臉、手繪筆刷、徑向、漸層）
+  const lm = options.includeMaskOverlay
+    ? state.editor.localMask
+    : { ...state.editor.localMask, showOverlay: false };
+  working = applyLocalMaskAdjustment(working, lm);
+
+  // 7. AI 一鍵去背與換背景
+  if (state.editor.bgRemoval.enabled && state.editor.bgRemoval.mode !== 'none') {
+    working = applyBackgroundReplacement(working, state.editor.bgRemoval);
+  }
+
+  // 8. 復古 CCD 日期戳記
+  if (el.chkStudioDate.checked) {
+    const out = document.createElement('canvas');
+    out.width = working.width;
+    out.height = working.height;
+    const oCtx = out.getContext('2d');
+    oCtx.drawImage(working, 0, 0);
+    drawCCDDateStampOnCanvas(out);
+    working = out;
+  }
+
+  return { before: alignedBefore, after: working };
+}
+
+function renderStudioPreview() {
   if (!state.studioSourceCanvas) return;
 
-  const baseCanvas = state.studioAIBaseCanvas || state.studioSourceCanvas;
-  const useFilter = el.chkStudioFilter.checked;
-  const useDate = el.chkStudioDate.checked;
-  const origPreset = BUILTIN_PRESETS[BUILTIN_PRESETS.length - 1].params;
+  const rawBase = state.studioAIBaseCanvas || state.studioSourceCanvas;
+  const { before, after } = runFullEditorPipeline(rawBase, {
+    maxEdge: 1080,
+    includeMaskOverlay: true,
+  });
 
-  const rendered = applyHighResFilterPipeline(
-    baseCanvas,
-    useFilter ? state.params : origPreset,
-    {
-      evBias: useFilter ? state.evBias : 0,
-      dateStamp: useDate,
-    }
-  );
+  state.studioPreviewCanvas = after;
+  updateCompareCanvases(before, after);
 
-  state.studioResultCanvas = rendered;
-  updateCompareCanvases(state.studioSourceCanvas, rendered);
+  // 計算最終匯出預估解析度
+  const fullScale = Math.max(rawBase.width, rawBase.height) / Math.max(1, Math.min(1080, Math.max(rawBase.width, rawBase.height)));
+  const estW = Math.round(after.width * fullScale);
+  const estH = Math.round(after.height * fullScale);
+  el.studioDimLabel.textContent = `${estW} × ${estH}`;
 
-  const hasAI = Boolean(state.studioAIBaseCanvas);
-  const rightLabel = hasAI
-    ? (useFilter ? `Real-ESRGAN + ${state.activePresetName}` : 'Real-ESRGAN AI')
-    : (useFilter ? state.activePresetName : '原圖');
-  el.compareRightTag.textContent = rightLabel;
-  el.studioDimLabel.textContent = `${rendered.width} × ${rendered.height}`;
-  el.btnClearAI.classList.toggle('hidden', !hasAI);
+  const isTransparent = state.editor.bgRemoval.enabled && state.editor.bgRemoval.mode === 'transparent';
+  el.compareContainer.classList.toggle('transparent-bg', isTransparent);
+
+  const tags = [];
+  if (state.studioAIBaseCanvas) tags.push('Real-ESRGAN');
+  if (state.editor.outpaint.preset !== 'none') tags.push('AI擴圖');
+  if (state.editor.bgRemoval.enabled) tags.push('AI去背');
+  if (el.chkStudioFilter.checked && state.activePresetId !== 'original') tags.push(state.activePresetName);
+  el.compareRightTag.textContent = tags.length > 0 ? tags.join(' + ') : '已套用編輯';
+  el.btnClearAI.classList.toggle('hidden', !state.studioAIBaseCanvas);
 }
 
 function updateCompareCanvases(beforeCanvas, afterCanvas) {
-  // 預覽畫布限制最大邊 2048 確保拖拉滑桿 60fps 極致順暢（匯出仍使用完整 studioResultCanvas 全解析度）
-  const maxPrev = 2048;
-  const scale = Math.min(1, maxPrev / Math.max(afterCanvas.width, afterCanvas.height));
-  const w = Math.max(1, Math.round(afterCanvas.width * scale));
-  const h = Math.max(1, Math.round(afterCanvas.height * scale));
+  const w = afterCanvas.width;
+  const h = afterCanvas.height;
 
   el.compareAfterCanvas.width = w;
   el.compareAfterCanvas.height = h;
   const aCtx = el.compareAfterCanvas.getContext('2d');
-  aCtx.imageSmoothingEnabled = true;
-  aCtx.imageSmoothingQuality = 'high';
+  aCtx.clearRect(0, 0, w, h);
   aCtx.drawImage(afterCanvas, 0, 0, w, h);
 
   el.compareBeforeCanvas.width = w;
   el.compareBeforeCanvas.height = h;
   const bCtx = el.compareBeforeCanvas.getContext('2d');
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.imageSmoothingQuality = 'high';
+  bCtx.clearRect(0, 0, w, h);
   bCtx.drawImage(beforeCanvas, 0, 0, w, h);
 
+  el.studioOverlayCanvas.width = w;
+  el.studioOverlayCanvas.height = h;
+
+  applyCompareVisualState();
+}
+
+function getActiveCanvasTool() {
+  if (state.activeTab !== 'studio' || !state.studioSourceCanvas) return 'compare';
+  if (state.activeCat === 'localRetouch' && state.activeSub.localRetouch === 'spotHeal' && state.healBrushActive) {
+    return 'heal';
+  }
+  if (state.activeCat === 'localRetouch' && state.activeSub.localRetouch === 'localMask') {
+    if (state.editor.localMask.mode === 'brush') return 'maskBrush';
+    if (state.editor.localMask.mode === 'radial') return 'maskRadial';
+  }
+  if (state.activeCat === 'localRetouch' && state.activeSub.localRetouch === 'portraitBeauty' && state.pickingFaceAnchor) {
+    return 'faceAnchor';
+  }
+  if (
+    state.activeCat === 'aiTools' &&
+    state.activeSub.aiTools === 'aiBgRemove' &&
+    state.editor.bgRemoval.enabled &&
+    state.editor.bgRemoval.refineMode !== 'none'
+  ) {
+    return 'bgRefine';
+  }
+  return 'compare';
+}
+
+function updateCanvasInteractionMode() {
+  const tool = getActiveCanvasTool();
+  const isPaint = tool !== 'compare';
+  el.compareContainer.classList.toggle('paint-mode', isPaint);
+  el.studioOverlayCanvas.classList.toggle('hidden', !isPaint);
+
+  const hints = {
+    heal: '🖌 直接塗抹污點、電線或路人，放開即自動無縫移除',
+    maskBrush: '🖌 塗抹想單獨調色的局部區域（可開紅區預覽）',
+    maskRadial: '⭕ 點擊或拖曳照片即可移動徑向遮罩中心',
+    faceAnchor: '🎯 請在照片上點擊人臉中心位置',
+    bgRefine:
+      state.editor.bgRemoval.refineMode === 'keep'
+        ? '＋ 塗抹要保留的主體邊緣'
+        : '－ 塗抹要擦除的多餘背景',
+  };
+
+  if (hints[tool]) {
+    el.canvasModeHint.textContent = hints[tool];
+    el.canvasModeHint.classList.remove('hidden');
+    // 進入畫筆模式自動暫時隱藏分割線，方便看清整個畫面塗抹
+    state.studioSplitEnabled = false;
+  } else {
+    el.canvasModeHint.classList.add('hidden');
+  }
   applyCompareVisualState();
 }
 
 function applyCompareVisualState() {
   if (state.studioHoldOriginal) {
-    // 按住看 100% 原圖
     el.compareBeforeClip.style.clipPath = 'inset(0 0% 0 0)';
     el.compareDivider.classList.add('hidden');
     el.compareLeftTag.classList.remove('hidden');
@@ -766,17 +1536,15 @@ function applyCompareVisualState() {
   }
 
   if (!state.studioSplitEnabled) {
-    // 關閉對比滑桿 -> 顯示 100% 處理後成果
     el.compareBeforeClip.style.clipPath = 'inset(0 100% 0 0)';
     el.compareDivider.classList.add('hidden');
     el.compareLeftTag.classList.add('hidden');
     el.compareRightTag.classList.remove('hidden');
     el.btnToggleSplit.classList.remove('active');
-    el.btnToggleSplit.textContent = '◧ 對比滑桿：關';
+    el.btnToggleSplit.textContent = '◧ 對比：關';
     return;
   }
 
-  // 開啟左右滑動對比
   const pct = state.compareSplit * 100;
   el.compareBeforeClip.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
   el.compareDivider.style.left = `${pct}%`;
@@ -784,7 +1552,7 @@ function applyCompareVisualState() {
   el.compareLeftTag.classList.remove('hidden');
   el.compareRightTag.classList.remove('hidden');
   el.btnToggleSplit.classList.add('active');
-  el.btnToggleSplit.textContent = '◧ 對比滑桿：開';
+  el.btnToggleSplit.textContent = '◧ 對比：開';
 }
 
 function setCompareSplit(ratio) {
@@ -801,6 +1569,13 @@ function setStudioHoldOriginal(active) {
 
 el.btnToggleSplit.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (getActiveCanvasTool() !== 'compare') {
+    state.healBrushActive = false;
+    state.editor.bgRemoval.refineMode = 'none';
+    state.pickingFaceAnchor = false;
+    syncAllUIFromState();
+    updateCanvasInteractionMode();
+  }
   state.studioSplitEnabled = !state.studioSplitEnabled;
   applyCompareVisualState();
 });
@@ -811,13 +1586,167 @@ el.btnStudioHoldOrig.addEventListener('pointerdown', (e) => {
   setStudioHoldOriginal(true);
 });
 
-el.btnClearAI.addEventListener('click', () => {
-  state.studioAIBaseCanvas = null;
-  renderStudioFilteredPreview();
-  showToast('已還原為未使用 AI 的原圖底層');
+window.addEventListener('pointerup', () => {
+  if (state.isComparingOriginal) setCompare(false);
+  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
+});
+window.addEventListener('pointercancel', () => {
+  if (state.isComparingOriginal) setCompare(false);
+  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
 });
 
-// File inputs (clear value on click so selecting same file again triggers change)
+// ==================== Pointer Interactions on Studio Canvas ====================
+function clientToImageNorm(clientX, clientY) {
+  const rect = el.compareContainer.getBoundingClientRect();
+  const cw = el.compareAfterCanvas.width || 1;
+  const ch = el.compareAfterCanvas.height || 1;
+  const containerRatio = rect.width / Math.max(1, rect.height);
+  const imgRatio = cw / Math.max(1, ch);
+
+  let drawW = rect.width;
+  let drawH = rect.height;
+  let offsetX = 0;
+  let offsetY = 0;
+  if (imgRatio > containerRatio) {
+    drawH = rect.width / imgRatio;
+    offsetY = (rect.height - drawH) * 0.5;
+  } else {
+    drawW = rect.height * imgRatio;
+    offsetX = (rect.width - drawW) * 0.5;
+  }
+
+  const nx = Math.max(0, Math.min(1, (clientX - rect.left - offsetX) / Math.max(1, drawW)));
+  const ny = Math.max(0, Math.min(1, (clientY - rect.top - offsetY) / Math.max(1, drawH)));
+  return { x: nx, y: ny };
+}
+
+let activeStroke = null;
+let activePointerMode = null;
+
+function drawLiveOverlayStroke(stroke, color) {
+  const canvas = el.studioOverlayCanvas;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!stroke || stroke.points.length === 0) return;
+
+  const rad = Math.max(4, stroke.radius * Math.min(canvas.width, canvas.height));
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = rad * 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (stroke.points.length === 1) {
+    ctx.beginPath();
+    ctx.arc(stroke.points[0].x * canvas.width, stroke.points[0].y * canvas.height, rad, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(stroke.points[0].x * canvas.width, stroke.points[0].y * canvas.height);
+    for (let i = 1; i < stroke.points.length; i++) {
+      ctx.lineTo(stroke.points[i].x * canvas.width, stroke.points[i].y * canvas.height);
+    }
+    ctx.stroke();
+  }
+}
+
+el.compareContainer.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button') || e.target.closest('label')) return;
+  const tool = getActiveCanvasTool();
+  activePointerMode = tool;
+  el.compareContainer.setPointerCapture(e.pointerId);
+
+  if (tool === 'compare') {
+    const rect = el.compareContainer.getBoundingClientRect();
+    setCompareSplit((e.clientX - rect.left) / Math.max(1, rect.width));
+    return;
+  }
+
+  const pt = clientToImageNorm(e.clientX, e.clientY);
+  if (tool === 'heal') {
+    activeStroke = { radius: state.editor.heal.brushSize, points: [pt] };
+    drawLiveOverlayStroke(activeStroke, 'rgba(255, 79, 100, 0.62)');
+  } else if (tool === 'maskBrush') {
+    activeStroke = { radius: state.editor.localMask.brushSize, points: [pt] };
+    drawLiveOverlayStroke(activeStroke, 'rgba(245, 168, 196, 0.55)');
+  } else if (tool === 'bgRefine') {
+    activeStroke = {
+      mode: state.editor.bgRemoval.refineMode,
+      radius: state.editor.bgRemoval.refineBrushSize,
+      points: [pt],
+    };
+    const col = activeStroke.mode === 'keep' ? 'rgba(61, 220, 132, 0.58)' : 'rgba(255, 79, 100, 0.58)';
+    drawLiveOverlayStroke(activeStroke, col);
+  } else if (tool === 'maskRadial') {
+    state.editor.localMask.centerX = pt.x;
+    state.editor.localMask.centerY = pt.y;
+    scheduleStudioReRender(true);
+  } else if (tool === 'faceAnchor') {
+    state.editor.portraitAnchor = { customSet: true, x: pt.x, y: pt.y, size: 0.28 };
+    state.pickingFaceAnchor = false;
+    syncAllUIFromState();
+    updateCanvasInteractionMode();
+    scheduleStudioReRender(true);
+    showToast('已定位人臉中心，瘦臉與大眼將精準套用');
+  }
+});
+
+el.compareContainer.addEventListener('pointermove', (e) => {
+  if (!activePointerMode) return;
+  if (activePointerMode === 'compare') {
+    const rect = el.compareContainer.getBoundingClientRect();
+    setCompareSplit((e.clientX - rect.left) / Math.max(1, rect.width));
+    return;
+  }
+
+  const pt = clientToImageNorm(e.clientX, e.clientY);
+  if (activePointerMode === 'maskRadial') {
+    state.editor.localMask.centerX = pt.x;
+    state.editor.localMask.centerY = pt.y;
+    scheduleStudioReRender();
+    return;
+  }
+
+  if (activeStroke) {
+    activeStroke.points.push(pt);
+    const col =
+      activePointerMode === 'heal'
+        ? 'rgba(255, 79, 100, 0.62)'
+        : activePointerMode === 'maskBrush'
+        ? 'rgba(245, 168, 196, 0.55)'
+        : activeStroke.mode === 'keep'
+        ? 'rgba(61, 220, 132, 0.58)'
+        : 'rgba(255, 79, 100, 0.58)';
+    drawLiveOverlayStroke(activeStroke, col);
+  }
+});
+
+const finishPointerAction = () => {
+  if (!activePointerMode) return;
+  const ctx = el.studioOverlayCanvas.getContext('2d');
+  ctx.clearRect(0, 0, el.studioOverlayCanvas.width, el.studioOverlayCanvas.height);
+
+  if (activeStroke) {
+    if (activePointerMode === 'heal') {
+      state.editor.heal.strokes.push(activeStroke);
+      scheduleStudioReRender(true);
+      showToast('已完成污點／雜物無縫修補');
+    } else if (activePointerMode === 'maskBrush') {
+      state.editor.localMask.strokes.push(activeStroke);
+      scheduleStudioReRender(true);
+    } else if (activePointerMode === 'bgRefine') {
+      state.editor.bgRemoval.refineStrokes.push(activeStroke);
+      scheduleStudioReRender(true);
+    }
+  }
+  activeStroke = null;
+  activePointerMode = null;
+};
+
+el.compareContainer.addEventListener('pointerup', finishPointerAction);
+el.compareContainer.addEventListener('pointercancel', finishPointerAction);
+
+// ==================== Real-ESRGAN AI Upscale & Export ====================
 [el.cameraImportInput, el.studioFileInput, el.studioFileInput2].forEach((inp) => {
   inp.addEventListener('click', () => {
     inp.value = '';
@@ -835,6 +1764,12 @@ el.aiModeBtns.forEach((btn) => {
     state.studioMode = btn.dataset.mode;
     syncStudioModeButtons();
   });
+});
+
+el.btnClearAI.addEventListener('click', () => {
+  state.studioAIBaseCanvas = null;
+  scheduleStudioReRender(true);
+  showToast('已還原為 Real-ESRGAN 前原圖');
 });
 
 el.btnRunAI.addEventListener('click', () => {
@@ -870,12 +1805,11 @@ async function runStudioAI() {
     state.studioAIBaseCanvas = aiBase;
     state.studioSplitEnabled = true;
     state.compareSplit = 0.5;
-    updateProgress(0.99, '合成濾鏡與高畫質對比圖...');
+    updateProgress(0.99, '合成所有修圖與高畫質對比...');
     await new Promise((r) => setTimeout(r, 15));
 
-    renderStudioFilteredPreview();
-    el.btnSaveStudio.classList.remove('hidden');
-    showToast('Real-ESRGAN 完成！左右拖曳對比，下方也可隨時換濾鏡');
+    renderStudioPreview();
+    showToast('Real-ESRGAN 畫質修復完成！左右拖曳對比前後細節');
   } catch (err) {
     console.error(err);
     showToast('AI 處理發生錯誤，請重試');
@@ -895,47 +1829,37 @@ function updateProgress(pct, msg) {
   el.studioProgressFill.style.width = `${p}%`;
 }
 
-// Dragging compare slider
-let isDraggingCompare = false;
-const updateCompareFromPointer = (clientX) => {
-  const rect = el.compareContainer.getBoundingClientRect();
-  setCompareSplit((clientX - rect.left) / Math.max(1, rect.width));
-};
-
-el.compareContainer.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button')) return;
-  isDraggingCompare = true;
-  el.compareContainer.setPointerCapture(e.pointerId);
-  updateCompareFromPointer(e.clientX);
-});
-el.compareContainer.addEventListener('pointermove', (e) => {
-  if (!isDraggingCompare) return;
-  updateCompareFromPointer(e.clientX);
-});
-el.compareContainer.addEventListener('pointerup', () => {
-  isDraggingCompare = false;
-});
-el.compareContainer.addEventListener('pointercancel', () => {
-  isDraggingCompare = false;
+el.btnSaveStudioTop.addEventListener('click', async () => {
+  if (!state.studioSourceCanvas) return;
+  showToast('正在以最高畫質渲染匯出...');
+  await new Promise((r) => setTimeout(r, 20));
+  const rawBase = state.studioAIBaseCanvas || state.studioSourceCanvas;
+  const { after } = runFullEditorPipeline(rawBase, {
+    maxEdge: null,
+    includeMaskOverlay: false,
+  });
+  const isPNG = state.editor.bgRemoval.enabled && state.editor.bgRemoval.mode === 'transparent';
+  const ext = isPNG ? 'png' : 'jpg';
+  const suffix = state.editor.bgRemoval.enabled
+    ? 'Cutout'
+    : state.studioAIBaseCanvas
+    ? 'RealESRGAN'
+    : 'ProEdit';
+  await exportCanvasImage(after, `FlashCamG7_${suffix}_${Date.now()}.${ext}`, isPNG);
 });
 
-el.btnSaveStudio.addEventListener('click', async () => {
-  if (!state.studioResultCanvas) return;
-  const suffix = state.studioAIBaseCanvas ? 'RealESRGAN' : state.activePresetName;
-  await exportCanvasImage(state.studioResultCanvas, `FlashCamG7_${suffix}_${Date.now()}.jpg`);
-});
-
-async function exportCanvasImage(canvas, filename) {
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
+async function exportCanvasImage(canvas, filename, asPNG = false) {
+  const mime = asPNG ? 'image/png' : 'image/jpeg';
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, mime, asPNG ? undefined : 0.96));
   if (!blob) {
     showToast('圖片匯出失敗');
     return;
   }
 
-  const file = new File([blob], filename, { type: 'image/jpeg' });
+  const file = new File([blob], filename, { type: mime });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: 'FlashCam G7 照片' });
+      await navigator.share({ files: [file], title: 'FlashCam G7 專業修圖成果' });
       showToast(`已準備儲存（${canvas.width}×${canvas.height}）`);
       return;
     } catch (err) {
@@ -951,10 +1875,10 @@ async function exportCanvasImage(canvas, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-  showToast(`已下載照片（${canvas.width}×${canvas.height}）`);
+  showToast(`已下載${asPNG ? '透明 PNG' : '高畫質照片'}（${canvas.width}×${canvas.height}）`);
 }
 
 // ==================== Init ====================
-syncSlidersFromState();
+syncAllUIFromState();
 renderPresetStrip();
 updateEngineBadge();

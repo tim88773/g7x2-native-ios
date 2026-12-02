@@ -122,7 +122,7 @@ struct ContentView: View {
             camera.syncFilterState()
         }
         .sheet(isPresented: $showAIStudioSheet) {
-            PhotoEnhanceStudioView(camera: camera, initialImage: studioInitialImage)
+            PhotoEnhanceStudioView(camera: camera, customStore: customStore, initialImage: studioInitialImage)
         }
         .alert("儲存自訂濾鏡配方", isPresented: $showSavePresetAlert) {
             TextField("例如：夜拍冷白美肌", text: $newPresetName)
@@ -203,7 +203,7 @@ struct ContentView: View {
 
             Spacer()
 
-            // 相簿 Real-ESRGAN AI 修復工作坊入口
+            // 相簿專業修圖與 AI 工作坊入口
             Button {
                 studioInitialImage = nil
                 showAIStudioSheet = true
@@ -211,7 +211,7 @@ struct ContentView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 12, weight: .bold))
-                    Text("AI 修復")
+                    Text("修圖/AI")
                         .font(.system(size: 11, weight: .bold))
                 }
                 .foregroundColor(.black)

@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0a0a0d" />
-  <title>FlashCam G7 · Real-ESRGAN AI 濾鏡相機</title>
+  <title>FlashCam G7 · 全能 AI 濾鏡相機與修圖工作坊</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
   <!-- ONNX Runtime Web (WebGPU + WASM fallback for client-side Real-ESRGAN) -->
@@ -19,11 +19,11 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-title">FlashCam G7</span>
-        <span class="brand-badge">Real-ESRGAN</span>
+        <span class="brand-badge">PRO AI</span>
       </div>
       <nav class="mode-tabs" role="tablist">
         <button id="tabCamera" class="mode-tab active" role="tab" aria-selected="true">即時相機</button>
-        <button id="tabStudio" class="mode-tab" role="tab" aria-selected="false">修圖 / AI 修復</button>
+        <button id="tabStudio" class="mode-tab" role="tab" aria-selected="false">專業修圖 / AI</button>
       </nav>
     </header>
 
@@ -47,7 +47,7 @@
 
         <div id="cameraPlaceholder" class="camera-placeholder">
           <div class="placeholder-icon">📷</div>
-          <p id="cameraPlaceholderText">點擊開啟即時濾鏡相機，或直接匯入相簿照片套用林襄濾鏡 ＋ Real-ESRGAN 畫質修復</p>
+          <p id="cameraPlaceholderText">點擊開啟即時濾鏡相機，或匯入照片使用完整構圖透視、局部遮罩、HSL 調色、一鍵去背、AI 擴圖與 Real-ESRGAN 超解析</p>
           <div class="placeholder-actions">
             <button id="btnStartCamera" class="primary-pill">開啟相機權限</button>
             <label class="secondary-pill file-label">
@@ -96,7 +96,7 @@
       </div>
     </main>
 
-    <!-- ===================== 模式 2：修圖 ＋ Real-ESRGAN AI 修復工作坊 ===================== -->
+    <!-- ===================== 模式 2：專業修圖 ＋ 實用 AI 工作坊 ===================== -->
     <main id="studioView" class="view">
       <div class="studio-status-bar">
         <div class="engine-pill">
@@ -105,38 +105,47 @@
         </div>
         <div class="studio-bar-right">
           <span id="studioDimLabel" class="dim-label mono">-- × --</span>
-          <button id="btnStudioTune" class="mini-icon-btn" title="濾鏡與美肌微調">🎛</button>
+          <button id="btnResetAllEdits" class="mini-link muted hidden" title="重設所有修圖與 AI 變更">重設全部</button>
+          <button id="btnSaveStudioTop" class="mini-save-btn hidden" title="儲存或分享成果">⬇ 儲存</button>
         </div>
       </div>
 
-      <!-- 預覽與互動前後對比區 -->
+      <!-- 預覽、互動對比與手繪筆刷畫布區 -->
       <div id="studioStage" class="studio-stage">
         <div id="studioEmpty" class="studio-empty">
           <div class="placeholder-icon">✨</div>
-          <h2>相簿濾鏡修圖 ＋ Real-ESRGAN AI 修復</h2>
-          <p>匯入任意照片，可即時切換林襄／G7x2 濾鏡、調整美肌銳化、左右拖曳比對原圖，並一鍵執行開源 <code>Real-ESRGAN</code> 超解析修復。</p>
+          <h2>全能修圖 ＋ AI 影像工作坊</h2>
+          <p>匯入照片即可使用 <strong>構圖透視校正</strong>、<strong>光影銳化降噪</strong>、<strong>污點移除與局部遮罩</strong>、<strong>人像美顏</strong>、<strong>白平衡／HSL</strong>，以及 <strong>一鍵去背、AI 擴圖、Real-ESRGAN 畫質放大</strong>。</p>
           <label class="primary-pill file-label">
             從相簿／檔案選擇照片
             <input id="studioFileInput" type="file" accept="image/*" hidden />
           </label>
         </div>
 
-        <!-- 互動左右滑動對比檢視器（載入照片後立即啟用！） -->
+        <!-- 互動左右滑動對比檢視器 ＋ 筆刷／定位疊層 -->
         <div id="compareContainer" class="compare-container hidden">
           <canvas id="compareAfterCanvas" class="compare-canvas"></canvas>
           <div id="compareBeforeClip" class="compare-before-clip">
             <canvas id="compareBeforeCanvas" class="compare-canvas"></canvas>
           </div>
+          <canvas id="studioOverlayCanvas" class="overlay-canvas hidden"></canvas>
           <div id="compareDivider" class="compare-divider">
             <div class="compare-handle">⇄</div>
           </div>
           <span id="compareLeftTag" class="compare-tag left">原圖</span>
           <span id="compareRightTag" class="compare-tag right">林襄完整版</span>
+          <div id="canvasModeHint" class="canvas-mode-hint hidden"></div>
 
-          <!-- 畫面底部快捷操作：切換對比滑桿 / 按住看原圖 -->
+          <!-- 畫面底部快捷操作 -->
           <div class="studio-overlay-bar">
-            <button id="btnToggleSplit" class="chip-btn active">◧ 對比滑桿：開</button>
-            <button id="btnStudioHoldOrig" class="chip-btn">👁 按住看原圖</button>
+            <div class="overlay-bar-group">
+              <button id="btnToggleSplit" class="chip-btn active">◧ 對比：開</button>
+              <button id="btnStudioHoldOrig" class="chip-btn">👁 原圖</button>
+            </div>
+            <label class="chip-btn file-label">
+              ＋ 換照
+              <input id="studioFileInput2" type="file" accept="image/*" hidden />
+            </label>
           </div>
         </div>
       </div>
@@ -152,52 +161,366 @@
         </div>
       </div>
 
-      <!-- AI 修復與匯出控制區 -->
+      <!-- 四大分類工具列 -->
+      <div class="editor-cat-tabs" role="tablist">
+        <button class="cat-tab active" data-cat="compLight">1. 構圖光影</button>
+        <button class="cat-tab" data-cat="localRetouch">2. 局部修復</button>
+        <button class="cat-tab" data-cat="colorStyle">3. 色彩風格</button>
+        <button class="cat-tab" data-cat="aiTools">4. 實用 AI</button>
+      </div>
+
+      <!-- 工具控制面板卡片 -->
       <section class="studio-controls">
-        <div class="studio-top-actions">
-          <label class="secondary-pill file-label">
-            ＋ 換一張照片
-            <input id="studioFileInput2" type="file" accept="image/*" hidden />
-          </label>
-          <button id="btnClearAI" class="mini-link muted hidden">還原 AI 前原圖</button>
-          <div class="studio-toggles-inline">
-            <label class="switch-label">
-              <input id="chkStudioFilter" type="checkbox" checked />
-              <span>套濾鏡美肌</span>
-            </label>
-            <label class="switch-label">
-              <input id="chkStudioDate" type="checkbox" />
-              <span>CCD 日期</span>
-            </label>
+        <!-- ========== 分類 1：基礎構圖與光影調整 ========== -->
+        <div id="panelCompLight" class="cat-panel active">
+          <div class="sub-pills">
+            <button class="sub-pill active" data-sub="cropPersp">裁切與透視</button>
+            <button class="sub-pill" data-sub="lightTone">曝光與光影</button>
+            <button class="sub-pill" data-sub="detailSharp">銳利化與降噪</button>
+          </div>
+
+          <!-- 1A: 裁切、旋轉與透視校正 -->
+          <div id="subCropPersp" class="sub-panel active">
+            <div id="cropRatioRow" class="chip-scroll-row"></div>
+            <div class="action-pill-row">
+              <button id="btnRotLeft" class="mini-action-btn">↺ 左轉90°</button>
+              <button id="btnRotRight" class="mini-action-btn">↻ 右轉90°</button>
+              <button id="btnFlipH" class="mini-action-btn">⇄ 水平翻轉</button>
+              <button id="btnFlipV" class="mini-action-btn">⇅ 垂直翻轉</button>
+              <button id="btnResetGeo" class="mini-action-btn muted">重設</button>
+            </div>
+            <div class="slider-grid">
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span>水平線旋轉拉正</span><strong id="valStraighten">0.0°</strong></div>
+                <input id="slStraighten" type="range" min="-45" max="45" step="0.5" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>垂直透視（建築拉正）</span><strong id="valPerspV">0</strong></div>
+                <input id="slPerspV" type="range" min="-40" max="40" step="1" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>水平透視校正</span><strong id="valPerspH">0</strong></div>
+                <input id="slPerspH" type="range" min="-40" max="40" step="1" value="0" />
+              </label>
+            </div>
+          </div>
+
+          <!-- 1B: 曝光、亮度、對比、高光與陰影 -->
+          <div id="subLightTone" class="sub-panel">
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>曝光 EV</span><strong id="valEdExposure">+0.24</strong></div>
+                <input id="slEdExposure" type="range" min="-1.5" max="1.5" step="0.02" value="0.24" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>亮度</span><strong id="valEdBrightness">0</strong></div>
+                <input id="slEdBrightness" type="range" min="-0.5" max="0.5" step="0.01" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>對比度</span><strong id="valEdContrast">1.05</strong></div>
+                <input id="slEdContrast" type="range" min="0.5" max="1.6" step="0.01" value="1.05" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>高光（壓亮／提亮）</span><strong id="valEdHighlights">0</strong></div>
+                <input id="slEdHighlights" type="range" min="-1" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>陰影（暗部細節）</span><strong id="valEdShadows">0</strong></div>
+                <input id="slEdShadows" type="range" min="-1" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>高光奶油柔光</span><strong id="valEdBloom">16%</strong></div>
+                <input id="slEdBloom" type="range" min="0" max="0.5" step="0.01" value="0.16" />
+              </label>
+            </div>
+          </div>
+
+          <!-- 1C: 銳利化與降噪 -->
+          <div id="subDetailSharp" class="sub-panel">
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>細節銳利化</span><strong id="valEdSharpen">+30</strong></div>
+                <input id="slEdSharpen" type="range" min="0" max="1.0" step="0.01" value="0.30" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>低光源降噪</span><strong id="valEdDenoise">0%</strong></div>
+                <input id="slEdDenoise" type="range" min="0" max="1.0" step="0.01" value="0" />
+              </label>
+            </div>
+            <p class="tool-hint">銳利化可強化眼眸與建築邊緣；低光降噪採用邊緣保護濾波，撫平高 ISO 顆粒同時保留主體輪廓。</p>
           </div>
         </div>
 
-        <div class="mode-grid">
-          <button class="ai-mode-btn" data-mode="restore1x">
-            <strong>AI 修復 1x</strong>
-            <span>去糊降噪 · 原尺寸</span>
-          </button>
-          <button class="ai-mode-btn active" data-mode="upscale2x">
-            <strong>AI 超清 2x</strong>
-            <span>2 倍超解析 · 推薦</span>
-          </button>
-          <button class="ai-mode-btn" data-mode="upscale4x">
-            <strong>AI 極致 4x</strong>
-            <span>Real-ESRGAN 4x</span>
-          </button>
+        <!-- ========== 分類 2：局部微調與修復 ========== -->
+        <div id="panelLocalRetouch" class="cat-panel">
+          <div class="sub-pills">
+            <button class="sub-pill active" data-sub="spotHeal">污點／雜物移除</button>
+            <button class="sub-pill" data-sub="localMask">局部調整／遮罩</button>
+            <button class="sub-pill" data-sub="portraitBeauty">人像美顏</button>
+          </div>
+
+          <!-- 2A: 污點／雜物移除 -->
+          <div id="subSpotHeal" class="sub-panel active">
+            <div class="action-pill-row">
+              <button id="btnToggleHealBrush" class="mini-action-btn active">🖌 筆刷塗抹移除：開</button>
+              <button id="btnHealUndo" class="mini-action-btn">↶ 復原一筆</button>
+              <button id="btnHealClear" class="mini-action-btn muted">清除全部</button>
+            </div>
+            <div class="slider-grid">
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span>消除筆刷大小</span><strong id="valHealSize">45%</strong></div>
+                <input id="slHealSize" type="range" min="0.015" max="0.12" step="0.005" value="0.045" />
+              </label>
+            </div>
+            <p class="tool-hint">直接在上方照片塗抹路人、電線、痘痘或灰塵，放開手指／滑鼠即自動以周圍紋理無縫修補。</p>
+          </div>
+
+          <!-- 2B: 局部調整／遮罩 -->
+          <div id="subLocalMask" class="sub-panel">
+            <div id="maskModeRow" class="chip-scroll-row">
+              <button class="chip-pill active" data-mask="none">關閉</button>
+              <button class="chip-pill" data-mask="sky">☁ 天空</button>
+              <button class="chip-pill" data-mask="face">😊 人臉</button>
+              <button class="chip-pill" data-mask="brush">🖌 手繪遮罩</button>
+              <button class="chip-pill" data-mask="radial">⭕ 徑向</button>
+              <button class="chip-pill" data-mask="linear">▬ 漸層</button>
+            </div>
+
+            <div class="action-pill-row">
+              <button id="btnMaskOverlay" class="mini-action-btn">紅區預覽</button>
+              <button id="btnMaskInvert" class="mini-action-btn">反轉遮罩</button>
+              <button id="btnMaskBrushUndo" class="mini-action-btn hidden">↶ 復原筆畫</button>
+              <button id="btnMaskBrushClear" class="mini-action-btn hidden">清空筆畫</button>
+              <button id="btnMaskReset" class="mini-action-btn muted">重設局部</button>
+            </div>
+
+            <div id="maskShapeSliders" class="slider-grid hidden">
+              <label id="wrapMaskBrushSize" class="slider-item hidden">
+                <div class="slider-meta"><span>遮罩筆刷大小</span><strong id="valMaskBrush">8%</strong></div>
+                <input id="slMaskBrush" type="range" min="0.03" max="0.18" step="0.005" value="0.08" />
+              </label>
+              <label id="wrapMaskRadius" class="slider-item hidden">
+                <div class="slider-meta"><span>徑向範圍半徑</span><strong id="valMaskRadius">34%</strong></div>
+                <input id="slMaskRadius" type="range" min="0.12" max="0.75" step="0.01" value="0.34" />
+              </label>
+              <label id="wrapMaskSplit" class="slider-item hidden">
+                <div class="slider-meta"><span>漸層分割高度</span><strong id="valMaskSplit">45%</strong></div>
+                <input id="slMaskSplit" type="range" min="0.1" max="0.9" step="0.01" value="0.45" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>遮罩邊緣羽化</span><strong id="valMaskFeather">50%</strong></div>
+                <input id="slMaskFeather" type="range" min="0.1" max="1.0" step="0.02" value="0.5" />
+              </label>
+            </div>
+
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>局部亮度</span><strong id="valLocalExp">0.00</strong></div>
+                <input id="slLocalExp" type="range" min="-1.5" max="1.5" step="0.05" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>局部對比</span><strong id="valLocalContrast">0%</strong></div>
+                <input id="slLocalContrast" type="range" min="-0.6" max="0.6" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>局部色溫</span><strong id="valLocalTemp">0</strong></div>
+                <input id="slLocalTemp" type="range" min="-1" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>局部飽和度</span><strong id="valLocalSat">0%</strong></div>
+                <input id="slLocalSat" type="range" min="-1" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span>局部清晰度</span><strong id="valLocalClarity">0%</strong></div>
+                <input id="slLocalClarity" type="range" min="0" max="1" step="0.02" value="0" />
+              </label>
+            </div>
+          </div>
+
+          <!-- 2C: 人像美顏 -->
+          <div id="subPortraitBeauty" class="sub-panel">
+            <div class="action-pill-row">
+              <button id="btnPickFaceAnchor" class="mini-action-btn">🎯 點擊手動定位人臉</button>
+              <button id="btnResetBeauty" class="mini-action-btn muted">重設美顏</button>
+            </div>
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>柔焦磨皮（保留質感）</span><strong id="valEdSmooth">32%</strong></div>
+                <input id="slEdSmooth" type="range" min="0" max="1" step="0.01" value="0.32" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>膚色提亮</span><strong id="valEdBrighten">14%</strong></div>
+                <input id="slEdBrighten" type="range" min="0" max="1" step="0.01" value="0.14" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>氣色紅潤</span><strong id="valEdRosy">0%</strong></div>
+                <input id="slEdRosy" type="range" min="0" max="1" step="0.01" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>自然瘦臉</span><strong id="valEdSlim">0%</strong></div>
+                <input id="slEdSlim" type="range" min="0" max="1" step="0.01" value="0" />
+              </label>
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span>大眼明眸</span><strong id="valEdEyes">0%</strong></div>
+                <input id="slEdEyes" type="range" min="0" max="1" step="0.01" value="0" />
+              </label>
+            </div>
+          </div>
         </div>
 
-        <div class="studio-cta-row">
-          <button id="btnRunAI" class="cta-primary" disabled>✨ 執行 Real-ESRGAN AI 強化</button>
-          <button id="btnSaveStudio" class="cta-secondary hidden">⬇ 儲存／分享</button>
+        <!-- ========== 分類 3：色彩與風格設定 ========== -->
+        <div id="panelColorStyle" class="cat-panel">
+          <div class="sub-pills">
+            <button class="sub-pill active" data-sub="wbSat">白平衡與飽和</button>
+            <button class="sub-pill" data-sub="hslMixer">HSL 單色微調</button>
+            <button class="sub-pill" data-sub="filterPresets">濾鏡／預設集</button>
+          </div>
+
+          <!-- 3A: 白平衡、自然飽和度與鮮豔度 -->
+          <div id="subWbSat" class="sub-panel active">
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>色溫（冷藍 ↔ 暖黃）</span><strong id="valEdTemp">5950K</strong></div>
+                <input id="slEdTemp" type="range" min="3500" max="9500" step="50" value="5950" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>色調（偏綠 ↔ 粉嫩）</span><strong id="valEdTint">+16</strong></div>
+                <input id="slEdTint" type="range" min="-50" max="50" step="1" value="16" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>自然飽和度（保護膚色）</span><strong id="valEdVibrance">+12</strong></div>
+                <input id="slEdVibrance" type="range" min="-1" max="1" step="0.02" value="0.12" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>整體鮮豔飽和度</span><strong id="valEdSaturation">94%</strong></div>
+                <input id="slEdSaturation" type="range" min="0" max="2" step="0.02" value="0.94" />
+              </label>
+            </div>
+          </div>
+
+          <!-- 3B: 8 色獨立 HSL 混色器 -->
+          <div id="subHslMixer" class="sub-panel">
+            <div id="hslChannelRow" class="hsl-channel-row"></div>
+            <div class="slider-grid">
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span id="lblHslHue">紅色 · 色相 (Hue)</span><strong id="valHslH">0°</strong></div>
+                <input id="slHslH" type="range" min="-30" max="30" step="1" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>飽和度 (Sat)</span><strong id="valHslS">0</strong></div>
+                <input id="slHslS" type="range" min="-100" max="100" step="2" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>明度 (Lum)</span><strong id="valHslL">0</strong></div>
+                <input id="slHslL" type="range" min="-100" max="100" step="2" value="0" />
+              </label>
+            </div>
+            <div class="action-pill-row">
+              <button id="btnResetHslChannel" class="mini-action-btn">重設此色</button>
+              <button id="btnResetHslAll" class="mini-action-btn muted">重設全部 HSL</button>
+            </div>
+          </div>
+
+          <!-- 3C: 濾鏡／預設集設定 -->
+          <div id="subFilterPresets" class="sub-panel">
+            <div class="studio-top-actions">
+              <div class="studio-toggles-inline">
+                <label class="switch-label">
+                  <input id="chkStudioFilter" type="checkbox" checked />
+                  <span>套用調色濾鏡</span>
+                </label>
+                <label class="switch-label">
+                  <input id="chkStudioDate" type="checkbox" />
+                  <span>CCD 日期</span>
+                </label>
+              </div>
+              <button id="btnSavePresetStudio" class="mini-action-btn active">★ 存為自訂配方</button>
+            </div>
+            <div class="slider-grid">
+              <label class="slider-item full-span">
+                <div class="slider-meta"><span>風格濾鏡總強度</span><strong id="valEdIntensity">30%</strong></div>
+                <input id="slEdIntensity" type="range" min="0" max="1" step="0.01" value="0.30" />
+              </label>
+            </div>
+            <p class="tool-hint">點選最下方濾鏡列可一鍵切換 10 組內建與自訂風格，統一多張照片色調。</p>
+          </div>
+        </div>
+
+        <!-- ========== 分類 4：實用 AI 功能 ========== -->
+        <div id="panelAiTools" class="cat-panel">
+          <div class="sub-pills">
+            <button class="sub-pill active" data-sub="aiBgRemove">一鍵去背／換底</button>
+            <button class="sub-pill" data-sub="aiOutpaint">AI 擴圖填充</button>
+            <button class="sub-pill" data-sub="aiUpscale">畫質修復／放大</button>
+          </div>
+
+          <!-- 4A: 一鍵去背與換背景 -->
+          <div id="subAiBgRemove" class="sub-panel active">
+            <div class="action-pill-row">
+              <button id="btnToggleBgRemove" class="mini-action-btn cta-inline">✂ 一鍵 AI 去背：關</button>
+              <label class="mini-action-btn file-label">
+                🖼 選自訂背景
+                <input id="bgCustomInput" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+            <div id="bgModeRow" class="chip-scroll-row"></div>
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>去背分離靈敏度</span><strong id="valBgSens">50%</strong></div>
+                <input id="slBgSens" type="range" min="0.1" max="0.9" step="0.02" value="0.5" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>主體邊緣羽化</span><strong id="valBgFeather">35%</strong></div>
+                <input id="slBgFeather" type="range" min="0" max="1" step="0.05" value="0.35" />
+              </label>
+              <label id="wrapBokehStrength" class="slider-item full-span hidden">
+                <div class="slider-meta"><span>景深虛化強度</span><strong id="valBokeh">65%</strong></div>
+                <input id="slBokeh" type="range" min="0.2" max="1" step="0.05" value="0.65" />
+              </label>
+            </div>
+            <div class="action-pill-row">
+              <button id="btnBgRefineNone" class="mini-action-btn active">一般檢視</button>
+              <button id="btnBgRefineKeep" class="mini-action-btn">＋保留主體</button>
+              <button id="btnBgRefineErase" class="mini-action-btn">－擦除背景</button>
+              <button id="btnBgRefineReset" class="mini-action-btn muted">重設修邊</button>
+            </div>
+          </div>
+
+          <!-- 4B: AI 擴圖（生成式填充） -->
+          <div id="subAiOutpaint" class="sub-panel">
+            <div id="outpaintPresetRow" class="chip-scroll-row"></div>
+            <p class="tool-hint">向外智慧延伸背景紋理與光影，將構圖過擠的照片擴展成 1:1、3:4、4:5、9:16 或 16:9，無需裁切主體！</p>
+          </div>
+
+          <!-- 4C: Real-ESRGAN 畫質修復／放大 -->
+          <div id="subAiUpscale" class="sub-panel">
+            <div class="mode-grid">
+              <button class="ai-mode-btn" data-mode="restore1x">
+                <strong>AI 修復 1x</strong>
+                <span>去糊降噪 · 原尺寸</span>
+              </button>
+              <button class="ai-mode-btn active" data-mode="upscale2x">
+                <strong>AI 超清 2x</strong>
+                <span>2 倍超解析 · 推薦</span>
+              </button>
+              <button class="ai-mode-btn" data-mode="upscale4x">
+                <strong>AI 極致 4x</strong>
+                <span>Real-ESRGAN 4x</span>
+              </button>
+            </div>
+            <div class="studio-cta-row">
+              <button id="btnRunAI" class="cta-primary" disabled>✨ 執行 Real-ESRGAN AI 強化</button>
+              <button id="btnClearAI" class="cta-secondary hidden">還原 AI 前</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
 
-    <!-- ===================== 共用濾鏡微調面板與預設列（相機 & 修圖工作坊皆隨時可用！） ===================== -->
+    <!-- ===================== 相機快速濾鏡微調面板 ===================== -->
     <section id="tunePanel" class="tune-panel hidden">
       <div class="tune-header">
-        <span class="tune-title">濾鏡、美肌與相機微調</span>
+        <span class="tune-title">即時相機濾鏡與美肌微調</span>
         <div class="tune-actions">
           <button id="btnToggleFace" class="mini-toggle active">人臉對焦 ✓</button>
           <button id="btnToggleDate" class="mini-toggle orange">CCD日期</button>
@@ -234,7 +557,7 @@
       </div>
     </section>
 
-    <!-- 共用濾鏡預設列（即時相機與修圖／AI工作坊都可直接點選切換！） -->
+    <!-- 共用濾鏡預設列（即時相機與修圖工作坊隨時點選切換） -->
     <div id="presetStrip" class="preset-strip" role="listbox" aria-label="濾鏡風格"></div>
 
     <!-- 全螢幕前鏡頭柔光補光環 -->
@@ -249,9 +572,9 @@
     <!-- 儲存自訂濾鏡配方 Modal -->
     <div id="savePresetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
-        <h3>儲存自訂濾鏡配方</h3>
-        <p>將目前的強度、美肌、銳化、亮度與柔光參數存成專屬預設。</p>
-        <input id="inputPresetName" type="text" maxlength="24" placeholder="例如：夜拍冷白美肌" />
+        <h3>儲存自訂調色配方</h3>
+        <p>將目前的光影、白平衡、自然飽和度、HSL 與美肌參數存成專屬預設集。</p>
+        <input id="inputPresetName" type="text" maxlength="24" placeholder="例如：日系冷白人像" />
         <div class="modal-actions">
           <button id="btnCancelModal" class="modal-btn">取消</button>
           <button id="btnConfirmModal" class="modal-btn primary">儲存</button>
