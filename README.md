@@ -26,7 +26,10 @@
 - **8 色獨立 HSL 與濾鏡／預設集**：紅、橙、黃、綠、青、藍、紫、洋紅 8 色獨立微調色相／飽和度／明度；內建 10 組風格濾鏡（`林襄完整版`、`林襄 20%`、`閃光 G12`、`冷白 F2`、`粉嫩 P1`、`日系清透`、`復古底片`、`電影青橙`、`高對比黑白`、`原圖`），並支援儲存完整調色與 HSL 配方為自訂預設集。
 
 ### 4. 實用 AI 功能
-- **一鍵去背與換背景**：iOS 原生整合 Apple Vision 前景實例去背（iOS 17+ 支援任意商品／人像／寵物，iOS 16 自動降級人像分割），網頁版內建離線主體分離與手動筆刷修邊；支援匯出**透明 PNG**、純白電商底、證件藍／紅底、質感灰、粉嫩漸層、**AI 景深虛化**或自訂背景圖。
+- **一鍵去背與換背景（深度神經網路 ＋ 6x 放大手繪精修）**：
+  - 網頁版整合 **Google MediaPipe Multiclass Selfie Segmenter（極速人像 ViT AI，分離頭髮／臉部／膚色／服裝）** 與 **`@imgly/background-removal`（ISNet 髮絲級深度神經網路）**，純瀏覽器本機推論不傳圖至伺服器。
+  - iOS 原生整合 Apple Vision 前景實例去背（iOS 17+ 支援任意商品／人像／寵物，iOS 16 自動降級人像分割）。
+  - 雙平台皆內建 **1x～6x 畫布縮放平移（雙指捏合／滾輪／按鈕）、懸浮放大鏡、紅區遮罩檢視、邊緣內縮去白邊、柔邊精修筆刷（＋保留主體／－擦除背景／復原重做）**；支援匯出**透明 PNG**、純白電商底、證件藍／紅底、質感灰、粉嫩漸層、**AI 景深虛化**或自訂背景圖。
 - **AI 擴圖（生成式填充）**：一鍵外擴 `1.2x / 1.35x / 1.5x` 或直接智慧延伸成 `1:1 / 3:4 / 4:5 / 9:16 / 16:9`，免裁切主體拯救構圖太擠的照片。
 - **畫質修復／放大（Real-ESRGAN v3）**：支援 `1x 去糊降噪 / 2x 超清 / 4x 極致超解析`、128×128 分塊無接縫推論、拍後自動 AI 超清與互動式左右拖曳 Before / After 前後對比拉桿。
 
@@ -57,7 +60,7 @@
 
 ## 專案結構
 
-- `web/`：GitHub Pages 網頁版（`index.html`, `styles.css`, `manifest.json`, `js/filters.js`, `js/editorEngine.js`, `js/realesrgan.js`, `js/app.js`）
+- `web/`：GitHub Pages 網頁版（`index.html`, `styles.css`, `manifest.json`, `js/filters.js`, `js/editorEngine.js`, `js/bgRemovalAI.js`, `js/realesrgan.js`, `js/app.js`）
 - `Sources/`：原生 iOS SwiftUI App（`FlashCamApp.swift`, `ContentView.swift`, `PhotoEnhanceStudioView.swift`, `PhotoEditorEngine.swift`, `CameraManager.swift`, `FilterEngine.swift`, `RealESRGANEngine.swift`）
 - `scripts/convert_realesrgan.py`：官方 `xinntao/Real-ESRGAN` 權重下載、DNI 人像降噪混合、自動轉檔為 Core ML (`.mlpackage`) 與 ONNX (`.onnx`) 的轉換腳本
 - `.github/workflows/deploy-pages.yml`：自動轉換 ONNX 並發布 GitHub Pages 網址

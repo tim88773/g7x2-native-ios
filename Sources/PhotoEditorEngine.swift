@@ -114,8 +114,11 @@ enum BackgroundReplaceMode: String, CaseIterable, Identifiable {
 struct BackgroundRemovalParams: Equatable {
     var enabled: Bool = false
     var mode: BackgroundReplaceMode = .transparent
-    var feather: Double = 0.35
+    var feather: Double = 0.25
     var bokehStrength: Double = 0.65
+    var showMaskOverlay: Bool = false
+    var refineBrushSize: CGFloat = 0.032
+    var refineStrokes: [EditorBrushStroke] = []
 }
 
 enum OutpaintPreset: String, CaseIterable, Identifiable {
@@ -231,15 +234,19 @@ final class PhotoEditorEngine {
             workingCI = applyLocalMask(to: workingCI, params: maskParams)
         }
 
-        // 7. 一鍵 AI 去背與換背景（Apple Vision 前景分離）
+        // 7. 一鍵 AI 去背與換背景（Apple Vision 前景分離 ＋ 放大手繪精修）
         var isTransparent = false
         if editorState.bgRemoval.enabled {
+            var bgParams = editorState.bgRemoval
+            if !includeMaskOverlay {
+                bgParams.showMaskOverlay = false
+            }
             workingCI = applyBackgroundReplacement(
                 to: workingCI,
-                params: editorState.bgRemoval,
+                params: bgParams,
                 customBackground: customBackground
             )
-            isTransparent = (editorState.bgRemoval.mode == .transparent)
+            isTransparent = (bgParams.mode == .transparent && !bgParams.showMaskOverlay)
         }
 
         guard let finalCG = ciContext.createCGImage(workingCI, from: workingCI.extent) else {
@@ -874,6 +881,45 @@ final class PhotoEditorEngine {
             if let soft = blur.outputImage {
                 subjectMask = soft.cropped(to: extent)
             }
+        }
+
+        // 套用使用者放大手繪精修筆刷（依筆畫先後順序精準保留主體或擦除背景）
+        if !params.refineStrokes.isEmpty {
+            let whiteCI = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 1)).cropped(to: extent)
+            let blackCI = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: extent)
+            let minDim = min(extent.width, extent.height)
+            for stroke in params.refineStrokes {
+                let featherR = max(1.5, stroke.radius * minDim * 0.35)
+                let strokeMaskUI = renderStrokeMaskUIImage(
+                    strokes: [stroke],
+                    size: CGSize(width: extent.width, height: extent.height),
+                    featherRadius: featherR
+                )
+                if let sCG = strokeMaskUI.cgImage {
+                    let sBlend = CIFilter.blendWithMask()
+                    sBlend.inputImage = stroke.isKeep ? whiteCI : blackCI
+                    sBlend.backgroundImage = subjectMask
+                    sBlend.maskImage = CIImage(cgImage: sCG).cropped(to: extent)
+                    if let updated = sBlend.outputImage {
+                        subjectMask = updated.cropped(to: extent)
+                    }
+                }
+            }
+        }
+
+        // 紅區遮罩檢視模式（半透明紅色標示被去除背景，方便放大 6x 檢查髮絲與誤擦邊緣）
+        if params.showMaskOverlay {
+            let redTint = CIImage(color: CIColor(red: 1.0, green: 0.18, blue: 0.38, alpha: 0.54)).cropped(to: extent)
+            let over = CIFilter.sourceOverCompositing()
+            over.inputImage = redTint
+            over.backgroundImage = input
+            let bgRed = over.outputImage?.cropped(to: extent) ?? input
+
+            let ovBlend = CIFilter.blendWithMask()
+            ovBlend.inputImage = input
+            ovBlend.backgroundImage = bgRed
+            ovBlend.maskImage = subjectMask
+            return ovBlend.outputImage?.cropped(to: extent) ?? input
         }
 
         // 建立透明背景（透明 PNG 模式）或指定替換背景

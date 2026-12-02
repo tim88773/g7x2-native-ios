@@ -54,16 +54,24 @@ struct PhotoEnhanceStudioView: View {
         var id: String { rawValue }
     }
 
+    enum BgRefineBrushMode {
+        case none, keep, erase
+    }
+
     @State private var activeCategory: StudioCategory = .compLight
     @State private var activeSub: StudioSubTool = .cropPersp
     @State private var activeHSLChannel: HSLColorChannel = .red
     @State private var healBrushActive: Bool = true
+    @State private var bgRefineMode: BgRefineBrushMode = .none
 
-    // 對比與筆刷狀態
+    // 對比、縮放平移與筆刷狀態
     @State private var splitEnabled: Bool = true
     @State private var splitPosition: CGFloat = 0.5
     @State private var holdingOriginal: Bool = false
     @State private var liveStrokePoints: [CGPoint] = []
+    @State private var stageZoom: CGFloat = 1.0
+    @State private var stagePan: CGSize = .zero
+    @State private var stagePanMode: Bool = false
 
     // AI Real-ESRGAN 與匯出狀態
     @State private var selectedAIMode: AIEnhanceMode = .upscale2x
@@ -82,12 +90,19 @@ struct PhotoEnhanceStudioView: View {
 
     private var activeCanvasMode: InteractiveCanvasMode {
         guard sourceImage != nil else { return .compare }
+        if stagePanMode { return .pan }
         if activeCategory == .localRetouch && activeSub == .spotHeal && healBrushActive {
             return .healBrush
         }
         if activeCategory == .localRetouch && activeSub == .localMask {
             if editor.localMask.mode == .brush { return .maskBrush }
             if editor.localMask.mode == .radial { return .radialDrag }
+        }
+        if activeCategory == .aiTools && activeSub == .aiBgRemove && editor.bgRemoval.enabled && bgRefineMode != .none {
+            return bgRefineMode == .keep ? .bgRefineKeep : .bgRefineErase
+        }
+        if stageZoom > 1.05 && !splitEnabled {
+            return .pan
         }
         return .compare
     }
@@ -309,15 +324,22 @@ struct PhotoEnhanceStudioView: View {
                     InteractivePaintCanvasView(
                         image: afterImg,
                         mode: activeCanvasMode,
-                        brushRadiusNorm: activeCanvasMode == .healBrush ? editor.healBrushSize : editor.localMask.brushSize,
+                        brushRadiusNorm: currentBrushRadiusNorm,
                         livePoints: $liveStrokePoints,
                         radialCenter: CGPoint(x: editor.localMask.centerX, y: editor.localMask.centerY),
+                        zoom: $stageZoom,
+                        pan: $stagePan,
                         onCommitStroke: { pts in
                             if activeCanvasMode == .healBrush {
                                 editor.healStrokes.append(EditorBrushStroke(points: pts, radius: editor.healBrushSize))
                                 showBanner("已完成污點／雜物無縫移除")
                             } else if activeCanvasMode == .maskBrush {
                                 editor.localMask.strokes.append(EditorBrushStroke(points: pts, radius: editor.localMask.brushSize))
+                            } else if activeCanvasMode == .bgRefineKeep || activeCanvasMode == .bgRefineErase {
+                                let isKeep = (activeCanvasMode == .bgRefineKeep)
+                                editor.bgRemoval.refineStrokes.append(
+                                    EditorBrushStroke(points: pts, radius: editor.bgRemoval.refineBrushSize, isKeep: isKeep)
+                                )
                             }
                         },
                         onMoveRadial: { pt in
@@ -344,24 +366,29 @@ struct PhotoEnhanceStudioView: View {
                     .allowsHitTesting(false)
                 }
 
-                // 底部快捷浮列：對比滑桿開關 / 按住看原圖
+                // 底部快捷浮列：對比滑桿 / 縮放平移（1x~6x）/ 按住原圖
                 VStack {
                     Spacer()
-                    HStack {
+                    HStack(spacing: 6) {
                         Button {
+                            if stageZoom > 1.05 {
+                                stageZoom = 1.0
+                                stagePan = .zero
+                                stagePanMode = false
+                            }
                             if activeCanvasMode != .compare {
                                 healBrushActive = false
-                                if editor.localMask.mode == .brush || editor.localMask.mode == .radial {
-                                    splitEnabled = true
-                                }
+                                bgRefineMode = .none
+                                stagePanMode = false
+                                splitEnabled = true
                             } else {
                                 splitEnabled.toggle()
                             }
                         } label: {
-                            Text(splitEnabled && activeCanvasMode == .compare ? "◧ 對比：開" : "◧ 對比：關")
+                            Text(splitEnabled && activeCanvasMode == .compare ? "◧ 對比" : "◧ 對比")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundColor(splitEnabled && activeCanvasMode == .compare ? .black : .white)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 6)
                                 .background(splitEnabled && activeCanvasMode == .compare ? accentPink : Color.black.opacity(0.65))
                                 .clipShape(Capsule())
@@ -369,10 +396,60 @@ struct PhotoEnhanceStudioView: View {
 
                         Spacer()
 
-                        Text("👁 按住原圖")
+                        // 放大精修縮放平移列
+                        HStack(spacing: 2) {
+                            Button {
+                                setStageZoom(stageZoom / 1.45)
+                            } label: {
+                                Text("－")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
+                            }
+                            Button {
+                                stageZoom = 1.0
+                                stagePan = .zero
+                                stagePanMode = false
+                            } label: {
+                                Text(stageZoom >= 1.05 ? String(format: "%.1fx", stageZoom) : "1x")
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(accentPink)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 5)
+                            }
+                            Button {
+                                setStageZoom(stageZoom * 1.45)
+                            } label: {
+                                Text("＋")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
+                            }
+                            Button {
+                                if stageZoom <= 1.05 { setStageZoom(2.2) }
+                                stagePanMode.toggle()
+                            } label: {
+                                Text("✋")
+                                    .font(.system(size: 11))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 5)
+                                    .background(stagePanMode ? accentPink : Color.clear)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        .padding(2)
+                        .background(Color.black.opacity(0.72))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                        .clipShape(Capsule())
+
+                        Spacer()
+
+                        Text("👁 原圖")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 6)
                             .background(holdingOriginal ? accentPink.opacity(0.55) : Color.black.opacity(0.65))
                             .clipShape(Capsule())
@@ -429,11 +506,35 @@ struct PhotoEnhanceStudioView: View {
         return tags.isEmpty ? "編輯後" : tags.joined(separator: " + ")
     }
 
+    private var currentBrushRadiusNorm: CGFloat {
+        switch activeCanvasMode {
+        case .healBrush: return editor.healBrushSize
+        case .maskBrush: return editor.localMask.brushSize
+        case .bgRefineKeep, .bgRefineErase: return editor.bgRemoval.refineBrushSize
+        default: return 0.04
+        }
+    }
+
+    private func setStageZoom(_ next: CGFloat) {
+        let clamped = max(1.0, min(6.0, next))
+        stageZoom = clamped
+        if clamped <= 1.02 {
+            stageZoom = 1.0
+            stagePan = .zero
+            stagePanMode = false
+        } else {
+            splitEnabled = false
+        }
+    }
+
     private var canvasModeHintText: String {
         switch activeCanvasMode {
-        case .healBrush: return "🖌 直接塗抹路人、電線、痘痘或污點，抬手自動移除"
+        case .pan: return "✋ 拖曳移動放大畫面（雙指可捏合縮放）"
+        case .healBrush: return "🖌 塗抹路人、電線或污點（點 ＋ 放大至 6x 精修）"
         case .maskBrush: return "🖌 塗抹想單獨調色的局部遮罩區域"
         case .radialDrag: return "⭕ 拖曳畫面即可移動徑向遮罩中心"
+        case .bgRefineKeep: return "＋ 塗抹保留主體髮絲（點 ＋ 放大、✋ 移動畫面）"
+        case .bgRefineErase: return "－ 塗抹擦除多餘背景（點 ＋ 放大、✋ 移動畫面）"
         case .compare: return ""
         }
     }
@@ -823,16 +924,22 @@ struct PhotoEnhanceStudioView: View {
     // MARK: - 4. 實用 AI 功能面板
     private var aiBgRemovePanel: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     editor.bgRemoval.enabled.toggle()
-                    showBanner(editor.bgRemoval.enabled ? "已完成 Apple Vision 一鍵主體去背" : "已關閉去背")
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "scissors")
-                        Text(editor.bgRemoval.enabled ? "AI 去背：已開啟" : "一鍵 AI 去背")
+                    if !editor.bgRemoval.enabled {
+                        bgRefineMode = .none
+                        editor.bgRemoval.showMaskOverlay = false
+                    } else {
+                        splitEnabled = false
                     }
-                    .font(.system(size: 12.5, weight: .bold))
+                    showBanner(editor.bgRemoval.enabled ? "已完成 Apple Vision 一鍵去背（可放大精修髮絲）" : "已關閉去背")
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "scissors")
+                        Text(editor.bgRemoval.enabled ? "AI 去背：開" : "一鍵 AI 去背")
+                    }
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundColor(editor.bgRemoval.enabled ? .white : .black)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -841,11 +948,16 @@ struct PhotoEnhanceStudioView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
 
+                miniActionButton("紅區檢視", active: editor.bgRemoval.showMaskOverlay) {
+                    if !editor.bgRemoval.enabled { editor.bgRemoval.enabled = true }
+                    editor.bgRemoval.showMaskOverlay.toggle()
+                }
+
                 PhotosPicker(selection: $bgPickerItem, matching: .images) {
-                    Text("🖼 自訂背景")
-                        .font(.system(size: 12, weight: .bold))
+                    Text("🖼 背景")
+                        .font(.system(size: 11.5, weight: .bold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .background(Color.white.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -858,16 +970,52 @@ struct PhotoEnhanceStudioView: View {
                         chipButton(mode.rawValue, active: editor.bgRemoval.enabled && editor.bgRemoval.mode == mode) {
                             editor.bgRemoval.enabled = true
                             editor.bgRemoval.mode = mode
+                            splitEnabled = false
                         }
                     }
                 }
             }
 
-            HStack(spacing: 10) {
-                studioSlider("邊緣羽化", "\(Int(editor.bgRemoval.feather * 100))%", $editor.bgRemoval.feather, 0...1)
-                if editor.bgRemoval.mode == .bokeh {
-                    studioSlider("景深虛化", "\(Int(editor.bgRemoval.bokehStrength * 100))%", $editor.bgRemoval.bokehStrength, 0.2...1)
+            // 放大手繪精修控制列
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    miniActionButton("一般檢視", active: bgRefineMode == .none && !stagePanMode) {
+                        bgRefineMode = .none
+                        stagePanMode = false
+                    }
+                    miniActionButton("＋保留主體", active: bgRefineMode == .keep && !stagePanMode) {
+                        if !editor.bgRemoval.enabled { editor.bgRemoval.enabled = true }
+                        stagePanMode = false
+                        splitEnabled = false
+                        bgRefineMode = .keep
+                    }
+                    miniActionButton("－擦除背景", active: bgRefineMode == .erase && !stagePanMode) {
+                        if !editor.bgRemoval.enabled { editor.bgRemoval.enabled = true }
+                        stagePanMode = false
+                        splitEnabled = false
+                        bgRefineMode = .erase
+                    }
+                    miniActionButton("↶ 復原") {
+                        if !editor.bgRemoval.refineStrokes.isEmpty {
+                            editor.bgRemoval.refineStrokes.removeLast()
+                        }
+                    }
+                    miniActionButton("重設修邊") {
+                        editor.bgRemoval.refineStrokes.removeAll()
+                    }
                 }
+            }
+
+            HStack(spacing: 10) {
+                studioSlider("精修筆刷", "\(Int(editor.bgRemoval.refineBrushSize * 1000))", Binding(
+                    get: { Double(editor.bgRemoval.refineBrushSize) },
+                    set: { editor.bgRemoval.refineBrushSize = CGFloat($0) }
+                ), 0.005...0.10)
+                studioSlider("邊緣羽化", "\(Int(editor.bgRemoval.feather * 100))%", $editor.bgRemoval.feather, 0...1)
+            }
+
+            if editor.bgRemoval.mode == .bokeh {
+                studioSlider("景深虛化強度", "\(Int(editor.bgRemoval.bokehStrength * 100))%", $editor.bgRemoval.bokehStrength, 0.2...1)
             }
         }
     }
@@ -1008,6 +1156,10 @@ struct PhotoEnhanceStudioView: View {
         sourceImage = img
         aiBaseImage = nil
         editor = PhotoEditorState()
+        bgRefineMode = .none
+        stageZoom = 1.0
+        stagePan = .zero
+        stagePanMode = false
         splitEnabled = true
         splitPosition = 0.5
         schedulePreviewRender(immediate: true)
@@ -1016,6 +1168,10 @@ struct PhotoEnhanceStudioView: View {
     private func resetAllEdits() {
         editor = PhotoEditorState()
         aiBaseImage = nil
+        bgRefineMode = .none
+        stageZoom = 1.0
+        stagePan = .zero
+        stagePanMode = false
         selectedPreset = .original
         selectedCustomID = nil
         editParams = FilterPreset.original.defaultParams
@@ -1154,13 +1310,16 @@ struct PhotoEnhanceStudioView: View {
     }
 }
 
-// MARK: - 互動畫筆與徑向定位畫布
+// MARK: - 互動縮放平移、畫筆精修與徑向定位畫布
 
 enum InteractiveCanvasMode {
     case compare
+    case pan
     case healBrush
     case maskBrush
     case radialDrag
+    case bgRefineKeep
+    case bgRefineErase
 }
 
 struct InteractivePaintCanvasView: View {
@@ -1169,12 +1328,19 @@ struct InteractivePaintCanvasView: View {
     let brushRadiusNorm: CGFloat
     @Binding var livePoints: [CGPoint]
     let radialCenter: CGPoint
+    @Binding var zoom: CGFloat
+    @Binding var pan: CGSize
     let onCommitStroke: ([CGPoint]) -> Void
     let onMoveRadial: (CGPoint) -> Void
+
+    @State private var dragStartPan: CGSize = .zero
+    @State private var isPanning: Bool = false
+    @State private var pinchBaseZoom: CGFloat = 1.0
 
     var body: some View {
         GeometryReader { geo in
             let drawRect = aspectFitRect(imageSize: image.size, containerSize: geo.size)
+            let center = CGPoint(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
 
             ZStack {
                 Image(uiImage: image)
@@ -1186,17 +1352,21 @@ struct InteractivePaintCanvasView: View {
                     let cx = drawRect.minX + radialCenter.x * drawRect.width
                     let cy = drawRect.minY + radialCenter.y * drawRect.height
                     Circle()
-                        .stroke(Color(red: 0.96, green: 0.66, blue: 0.77), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                        .frame(width: 44, height: 44)
+                        .stroke(Color(red: 0.96, green: 0.66, blue: 0.77), style: StrokeStyle(lineWidth: 2 / max(1, zoom), dash: [6, 4]))
+                        .frame(width: 44 / max(1, zoom), height: 44 / max(1, zoom))
                         .position(x: cx, y: cy)
                         .allowsHitTesting(false)
                 }
 
                 if !livePoints.isEmpty {
-                    let strokeColor: Color = (mode == .healBrush)
-                        ? Color.red.opacity(0.60)
-                        : Color(red: 0.96, green: 0.66, blue: 0.77).opacity(0.55)
-                    let lineWidth = max(8, brushRadiusNorm * min(drawRect.width, drawRect.height) * 2)
+                    let strokeColor: Color = {
+                        switch mode {
+                        case .healBrush, .bgRefineErase: return Color.red.opacity(0.60)
+                        case .bgRefineKeep: return Color.green.opacity(0.58)
+                        default: return Color(red: 0.96, green: 0.66, blue: 0.77).opacity(0.55)
+                        }
+                    }()
+                    let lineWidth = max(4, brushRadiusNorm * min(drawRect.width, drawRect.height) * 2)
 
                     Path { path in
                         let first = denormalize(livePoints[0], in: drawRect)
@@ -1209,11 +1379,32 @@ struct InteractivePaintCanvasView: View {
                     .allowsHitTesting(false)
                 }
             }
+            .scaleEffect(zoom)
+            .offset(pan)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        let norm = normalize(value.location, in: drawRect)
+                        if mode == .pan {
+                            if !isPanning {
+                                dragStartPan = pan
+                                isPanning = true
+                            }
+                            let maxX = geo.size.width * max(0, zoom - 1) * 0.55
+                            let maxY = geo.size.height * max(0, zoom - 1) * 0.55
+                            pan = CGSize(
+                                width: max(-maxX, min(maxX, dragStartPan.width + value.translation.width)),
+                                height: max(-maxY, min(maxY, dragStartPan.height + value.translation.height))
+                            )
+                            return
+                        }
+
+                        // 將螢幕座標反轉平移與縮放，精準對應到放大 6x 下的圖片正規化座標！
+                        let untransformed = CGPoint(
+                            x: (value.location.x - center.x - pan.width) / max(0.1, zoom) + center.x,
+                            y: (value.location.y - center.y - pan.height) / max(0.1, zoom) + center.y
+                        )
+                        let norm = normalize(untransformed, in: drawRect)
                         if mode == .radialDrag {
                             onMoveRadial(norm)
                         } else {
@@ -1221,13 +1412,31 @@ struct InteractivePaintCanvasView: View {
                         }
                     }
                     .onEnded { _ in
-                        if mode != .radialDrag && !livePoints.isEmpty {
+                        isPanning = false
+                        if mode != .pan && mode != .radialDrag && !livePoints.isEmpty {
                             let committed = livePoints
                             livePoints = []
                             onCommitStroke(committed)
                         }
                     }
             )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { scale in
+                        let next = max(1.0, min(6.0, pinchBaseZoom * scale))
+                        zoom = next
+                        if next <= 1.02 { pan = .zero }
+                    }
+                    .onEnded { _ in
+                        pinchBaseZoom = zoom
+                    }
+            )
+            .onAppear {
+                pinchBaseZoom = zoom
+            }
+            .onChange(of: zoom) { newVal in
+                pinchBaseZoom = newVal
+            }
         }
     }
 

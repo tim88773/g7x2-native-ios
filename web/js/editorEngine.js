@@ -82,14 +82,21 @@ export function createDefaultEditorState() {
     },
     bgRemoval: {
       enabled: false,
+      engine: 'mediapipe', // 'isnet' | 'mediapipe' | 'fast'
       mode: 'transparent',
-      sensitivity: 0.5,  // 0.1 ~ 0.9
-      feather: 0.35,     // 0 ~ 1
+      sensitivity: 0.5,    // fast 引擎色彩靈敏度
+      edgeShift: 0.0,      // -1.0 (內縮去白邊) ~ +1.0 (外擴補邊)
+      feather: 0.25,       // 0 ~ 1 邊緣羽化
       bokehStrength: 0.65,
-      customImage: null, // HTMLImageElement | HTMLCanvasElement
-      refineMode: 'none', // 'none' | 'keep' | 'erase'
-      refineBrushSize: 0.055,
-      refineStrokes: [], // [{ mode: 'keep'|'erase', radius, points: [{x,y}] }]
+      showMaskOverlay: false, // 紅區遮罩檢視（方便放大修邊）
+      customImage: null,
+      aiMaskCanvas: null,  // 快取神經網路產出的主體 Alpha 遮罩
+      aiMaskSig: '',       // 對應輸入圖尺寸與幾何簽名
+      refineMode: 'none',  // 'none' | 'keep' | 'erase'
+      refineBrushSize: 0.032,
+      refineSoftness: 0.45,
+      refineStrokes: [],   // [{ mode: 'keep'|'erase', radius, softness, points: [{x,y}] }]
+      redoStrokes: [],     // 重做堆疊
     },
     outpaint: {
       preset: 'none',
@@ -914,14 +921,13 @@ export function applyLocalMaskAdjustment(sourceCanvas, lm) {
 }
 
 // =========================================================================
-// 5. 實用 AI：一鍵去背與換背景（邊緣保護前景分離 + 筆刷修邊 + 多種背景合成）
+// 5. 實用 AI：一鍵去背與換背景（支援 ISNet / MediaPipe 神經網路遮罩快取 ＋ 柔邊手繪修邊 ＋ 紅區預覽）
 // =========================================================================
 
-export function computeSubjectAlphaMask(sourceCanvas, bgState) {
+export function computeHeuristicSubjectMask(sourceCanvas, sensitivity = 0.5) {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
 
-  // 在工作尺寸上計算背景連通域與色彩模型，兼顧精準度與手機即時反應
   const maxWork = 384;
   const scale = Math.min(1, maxWork / Math.max(w, h));
   const ww = Math.max(32, Math.round(w * scale));
@@ -934,7 +940,6 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
   wCtx.drawImage(sourceCanvas, 0, 0, ww, wh);
   const px = wCtx.getImageData(0, 0, ww, wh).data;
 
-  // 1. 取樣四條邊緣的背景色樣本並分群成 4 組代表色（處理漸層/雙色背景）
   const borderColors = [];
   const step = Math.max(1, Math.floor(Math.min(ww, wh) / 36));
   for (let x = 0; x < ww; x += step) {
@@ -950,7 +955,6 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
     }
   }
 
-  // 簡易 4-means 聚類背景代表色
   const centroids = [
     borderColors[0] || [255, 255, 255],
     borderColors[Math.floor(borderColors.length * 0.25)] || [200, 200, 200],
@@ -987,9 +991,8 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
     }
   }
 
-  const sensitivity = bgState.sensitivity ?? 0.5;
-  const distThresh = 24 + sensitivity * 78; // 色彩容許距離
-  const gradThresh = 26 + sensitivity * 32; // 強邊緣阻斷門檻
+  const distThresh = 24 + sensitivity * 78;
+  const gradThresh = 26 + sensitivity * 32;
 
   const bgDist = new Float32Array(ww * wh);
   for (let i = 0; i < ww * wh; i++) {
@@ -1007,7 +1010,6 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
     bgDist[i] = minD;
   }
 
-  // 2. 從四邊出發的邊緣感知 Flood-Fill（只移除與邊緣相連的背景，不會誤挖主體內部！）
   const isBg = new Uint8Array(ww * wh);
   const visited = new Uint8Array(ww * wh);
   const queue = new Int32Array(ww * wh);
@@ -1049,16 +1051,14 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
       if (Math.abs(nx - cx) > 1) continue;
       const ny = (nIdx - nx) / ww;
 
-      // 中心主體保護先驗：越靠近畫面中心需要更嚴格才判定為背景
       const centerDist = Math.hypot((nx / ww - 0.5) * 2, (ny / wh - 0.48) * 2);
       const localThresh = distThresh * (0.68 + Math.min(1, centerDist) * 0.45);
 
       const nr = px[nIdx * 4];
       const ng = px[nIdx * 4 + 1];
       const nb = px[nIdx * 4 + 2];
-      const stepGrad = Math.sqrt(
-        (nr - cr) ** 2 * 0.3 + (ng - cg) ** 2 * 0.59 + (nb - cb) ** 2 * 0.11
-      ) * 1.75;
+      const stepGrad =
+        Math.sqrt((nr - cr) ** 2 * 0.3 + (ng - cg) ** 2 * 0.59 + (nb - cb) ** 2 * 0.11) * 1.75;
 
       if (bgDist[nIdx] < localThresh && stepGrad < gradThresh) {
         visited[nIdx] = 1;
@@ -1068,19 +1068,16 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
     }
   }
 
-  // 3. 產生軟 Alpha 遮罩並做 3x3 形態平滑去除鋸齒噪點
   const alphaWork = new Float32Array(ww * wh);
   for (let i = 0; i < ww * wh; i++) {
     if (isBg[i]) {
       alphaWork[i] = 0;
     } else {
-      // 邊界過渡柔化
       const soft = Math.min(1, Math.max(0.15, (bgDist[i] - distThresh * 0.45) / (distThresh * 0.55)));
       alphaWork[i] = soft > 0.72 ? 1 : soft;
     }
   }
 
-  // 平滑雜點（去孤立點）
   const alphaClean = new Float32Array(alphaWork);
   for (let y = 1; y < wh - 1; y++) {
     for (let x = 1; x < ww - 1; x++) {
@@ -1100,7 +1097,6 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
     }
   }
 
-  // 轉成工作 Mask Canvas 並放大回原圖尺寸（加邊緣羽化）
   const smallMask = document.createElement('canvas');
   smallMask.width = ww;
   smallMask.height = wh;
@@ -1119,54 +1115,134 @@ export function computeSubjectAlphaMask(sourceCanvas, bgState) {
   fullMask.width = w;
   fullMask.height = h;
   const fmCtx = fullMask.getContext('2d');
-  const featherPx = Math.max(0.5, Math.min(w, h) * 0.005 * (bgState.feather ?? 0.35));
-  fmCtx.filter = `blur(${featherPx.toFixed(2)}px)`;
+  fmCtx.imageSmoothingEnabled = true;
+  fmCtx.imageSmoothingQuality = 'high';
   fmCtx.drawImage(smallMask, 0, 0, w, h);
-  fmCtx.filter = 'none';
+  return fullMask;
+}
 
-  // 4. 套用使用者手動修邊筆刷（保留前景 / 擦除背景）
+export function computeSubjectAlphaMask(sourceCanvas, bgState) {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+
+  // 優先使用神經網路（ISNet / MediaPipe）快取的高精度遮罩；離線色域模式才使用備援
+  const baseMask =
+    bgState.aiMaskCanvas && bgState.engine !== 'fast'
+      ? bgState.aiMaskCanvas
+      : computeHeuristicSubjectMask(sourceCanvas, bgState.sensitivity ?? 0.5);
+
+  const fullMask = document.createElement('canvas');
+  fullMask.width = w;
+  fullMask.height = h;
+  const fmCtx = fullMask.getContext('2d', { willReadFrequently: true });
+  fmCtx.imageSmoothingEnabled = true;
+  fmCtx.imageSmoothingQuality = 'high';
+
+  const featherVal = bgState.feather ?? 0.25;
+  const edgeShift = bgState.edgeShift ?? 0;
+
+  if (featherVal > 0.01 || Math.abs(edgeShift) > 0.02) {
+    const blurPx = Math.max(
+      0.8,
+      Math.min(w, h) * (0.004 * featherVal + Math.abs(edgeShift) * 0.0045)
+    );
+    fmCtx.filter = `blur(${blurPx.toFixed(2)}px)`;
+    fmCtx.drawImage(baseMask, 0, 0, w, h);
+    fmCtx.filter = 'none';
+
+    // 邊緣內縮（去白邊）或外擴（補髮絲邊緣）
+    if (Math.abs(edgeShift) > 0.02) {
+      const img = fmCtx.getImageData(0, 0, w, h);
+      const px = img.data;
+      // edgeShift < 0 -> 提高門檻內縮；edgeShift > 0 -> 降低門檻外擴
+      const bias = edgeShift * 0.42;
+      const gain = 1.0 + Math.abs(edgeShift) * 1.4;
+      for (let i = 3; i < px.length; i += 4) {
+        const a = px[i] / 255;
+        const shifted = (a - 0.5 + bias) * gain + 0.5;
+        px[i] = Math.round(Math.max(0, Math.min(1, shifted)) * 255);
+      }
+      fmCtx.putImageData(img, 0, 0);
+    }
+  } else {
+    fmCtx.drawImage(baseMask, 0, 0, w, h);
+  }
+
+  // 套用使用者放大手繪精修筆刷（支援柔邊羽化，＋保留主體 / －擦除背景）
   if (bgState.refineStrokes && bgState.refineStrokes.length > 0) {
     const minDim = Math.min(w, h);
-    fmCtx.lineCap = 'round';
-    fmCtx.lineJoin = 'round';
+    const strokeLayer = document.createElement('canvas');
+    strokeLayer.width = w;
+    strokeLayer.height = h;
+    const sCtx = strokeLayer.getContext('2d');
+
     for (const s of bgState.refineStrokes) {
       if (!s.points || s.points.length === 0) continue;
-      const rad = Math.max(4, s.radius * minDim);
-      fmCtx.lineWidth = rad * 2;
-      if (s.mode === 'keep') {
-        fmCtx.globalCompositeOperation = 'source-over';
-        fmCtx.strokeStyle = 'rgba(255,255,255,1)';
-        fmCtx.fillStyle = 'rgba(255,255,255,1)';
-      } else {
-        fmCtx.globalCompositeOperation = 'destination-out';
-        fmCtx.strokeStyle = 'rgba(0,0,0,1)';
-        fmCtx.fillStyle = 'rgba(0,0,0,1)';
-      }
+      const rad = Math.max(2, s.radius * minDim);
+      const soft = s.softness ?? 0.45;
+      const blurR = soft > 0.02 ? Math.max(0.8, rad * soft * 0.72) : 0;
+
+      sCtx.clearRect(0, 0, w, h);
+      sCtx.save();
+      if (blurR > 0) sCtx.filter = `blur(${blurR.toFixed(2)}px)`;
+      sCtx.lineCap = 'round';
+      sCtx.lineJoin = 'round';
+      sCtx.lineWidth = rad * 2;
+      sCtx.strokeStyle = '#ffffff';
+      sCtx.fillStyle = '#ffffff';
+
       if (s.points.length === 1) {
-        fmCtx.beginPath();
-        fmCtx.arc(s.points[0].x * w, s.points[0].y * h, rad, 0, Math.PI * 2);
-        fmCtx.fill();
+        sCtx.beginPath();
+        sCtx.arc(s.points[0].x * w, s.points[0].y * h, rad, 0, Math.PI * 2);
+        sCtx.fill();
       } else {
-        fmCtx.beginPath();
-        fmCtx.moveTo(s.points[0].x * w, s.points[0].y * h);
+        sCtx.beginPath();
+        sCtx.moveTo(s.points[0].x * w, s.points[0].y * h);
         for (let i = 1; i < s.points.length; i++) {
-          fmCtx.lineTo(s.points[i].x * w, s.points[i].y * h);
+          sCtx.lineTo(s.points[i].x * w, s.points[i].y * h);
         }
-        fmCtx.stroke();
+        sCtx.stroke();
       }
+      sCtx.restore();
+
+      fmCtx.save();
+      fmCtx.globalCompositeOperation = s.mode === 'keep' ? 'source-over' : 'destination-out';
+      fmCtx.drawImage(strokeLayer, 0, 0);
+      fmCtx.restore();
     }
-    fmCtx.globalCompositeOperation = 'source-over';
   }
 
   return fullMask;
 }
 
-export function applyBackgroundReplacement(sourceCanvas, bgState) {
+export function applyBackgroundReplacement(sourceCanvas, bgState, options = { allowOverlay: true }) {
   if (!bgState || !bgState.enabled || bgState.mode === 'none') return sourceCanvas;
 
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
   const maskCanvas = computeSubjectAlphaMask(sourceCanvas, bgState);
+
+  // 紅區遮罩檢視模式（Rubylith：清楚對比原圖與被移除區域，最適合放大 4x 精細修邊！）
+  if (options.allowOverlay && bgState.showMaskOverlay) {
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(sourceCanvas, 0, 0);
+
+    // 建立反轉遮罩（背景處為不透明紅，前景處透明）
+    const redLayer = document.createElement('canvas');
+    redLayer.width = w;
+    redLayer.height = h;
+    const rCtx = redLayer.getContext('2d');
+    rCtx.fillStyle = 'rgba(255, 45, 95, 0.56)';
+    rCtx.fillRect(0, 0, w, h);
+    rCtx.globalCompositeOperation = 'destination-out';
+    rCtx.drawImage(maskCanvas, 0, 0);
+
+    ctx.drawImage(redLayer, 0, 0);
+    return out;
+  }
 
   // 建立已去背的前景圖層
   const fgCanvas = document.createElement('canvas');
@@ -1202,7 +1278,14 @@ export function applyBackgroundReplacement(sourceCanvas, bgState) {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
   } else if (bgState.mode === 'studioGray') {
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.4, Math.min(w, h) * 0.1, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+    const grad = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.4,
+      Math.min(w, h) * 0.1,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.75
+    );
     grad.addColorStop(0, '#e5e7ec');
     grad.addColorStop(1, '#9aa0ac');
     ctx.fillStyle = grad;
@@ -1218,7 +1301,6 @@ export function applyBackgroundReplacement(sourceCanvas, bgState) {
     const blurR = Math.max(4, Math.round(Math.min(w, h) * (0.012 + (bgState.bokehStrength ?? 0.65) * 0.028)));
     ctx.save();
     ctx.filter = `blur(${blurR}px)`;
-    // 微幅放大背景避免邊緣透明溢入
     const pad = blurR * 2;
     ctx.drawImage(sourceCanvas, -pad, -pad, w + pad * 2, h + pad * 2);
     ctx.restore();

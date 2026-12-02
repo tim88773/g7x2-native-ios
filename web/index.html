@@ -122,13 +122,15 @@
           </label>
         </div>
 
-        <!-- 互動左右滑動對比檢視器 ＋ 筆刷／定位疊層 -->
+        <!-- 互動左右滑動對比檢視器 ＋ 縮放平移 ＋ 筆刷／放大鏡疊層 -->
         <div id="compareContainer" class="compare-container hidden">
-          <canvas id="compareAfterCanvas" class="compare-canvas"></canvas>
-          <div id="compareBeforeClip" class="compare-before-clip">
-            <canvas id="compareBeforeCanvas" class="compare-canvas"></canvas>
+          <div id="canvasViewportInner" class="canvas-viewport-inner">
+            <canvas id="compareAfterCanvas" class="compare-canvas"></canvas>
+            <div id="compareBeforeClip" class="compare-before-clip">
+              <canvas id="compareBeforeCanvas" class="compare-canvas"></canvas>
+            </div>
+            <canvas id="studioOverlayCanvas" class="overlay-canvas hidden"></canvas>
           </div>
-          <canvas id="studioOverlayCanvas" class="overlay-canvas hidden"></canvas>
           <div id="compareDivider" class="compare-divider">
             <div class="compare-handle">⇄</div>
           </div>
@@ -136,11 +138,20 @@
           <span id="compareRightTag" class="compare-tag right">林襄完整版</span>
           <div id="canvasModeHint" class="canvas-mode-hint hidden"></div>
 
-          <!-- 畫面底部快捷操作 -->
+          <!-- 手繪精修放大鏡（塗抹時自動出現，方便放大看清每根髮絲） -->
+          <canvas id="loupeCanvas" class="loupe-canvas hidden" width="132" height="132"></canvas>
+
+          <!-- 畫面底部快捷操作：對比 / 原圖 / 縮放平移 / 換照 -->
           <div class="studio-overlay-bar">
             <div class="overlay-bar-group">
-              <button id="btnToggleSplit" class="chip-btn active">◧ 對比：開</button>
+              <button id="btnToggleSplit" class="chip-btn active">◧ 對比</button>
               <button id="btnStudioHoldOrig" class="chip-btn">👁 原圖</button>
+            </div>
+            <div class="studio-zoom-bar">
+              <button id="btnStageZoomOut" class="zoom-mini-btn" title="縮小畫面">－</button>
+              <button id="btnStageZoomReset" class="zoom-mini-btn mono" title="重設縮放與位置">1x</button>
+              <button id="btnStageZoomIn" class="zoom-mini-btn" title="放大畫面進行精細手繪">＋</button>
+              <button id="btnStagePan" class="zoom-mini-btn" title="拖曳移動放大後的畫面">✋</button>
             </div>
             <label class="chip-btn file-label">
               ＋ 換照
@@ -454,35 +465,62 @@
             <button class="sub-pill" data-sub="aiUpscale">畫質修復／放大</button>
           </div>
 
-          <!-- 4A: 一鍵去背與換背景 -->
+          <!-- 4A: 一鍵去背與換背景（ISNet 髮絲級 AI / MediaPipe 人像 AI ＋ 放大手繪精修） -->
           <div id="subAiBgRemove" class="sub-panel active">
+            <div id="bgEngineRow" class="chip-scroll-row"></div>
             <div class="action-pill-row">
-              <button id="btnToggleBgRemove" class="mini-action-btn cta-inline">✂ 一鍵 AI 去背：關</button>
+              <button id="btnRunBgAI" class="mini-action-btn cta-inline">✂ 一鍵 AI 精準去背</button>
+              <button id="btnBgDisable" class="mini-action-btn muted hidden">關閉去背</button>
+              <button id="btnBgMaskOverlay" class="mini-action-btn">紅區檢視</button>
               <label class="mini-action-btn file-label">
-                🖼 選自訂背景
+                🖼 自訂背景
                 <input id="bgCustomInput" type="file" accept="image/*" hidden />
               </label>
             </div>
             <div id="bgModeRow" class="chip-scroll-row"></div>
+
             <div class="slider-grid">
               <label class="slider-item">
-                <div class="slider-meta"><span>去背分離靈敏度</span><strong id="valBgSens">50%</strong></div>
-                <input id="slBgSens" type="range" min="0.1" max="0.9" step="0.02" value="0.5" />
+                <div class="slider-meta"><span>邊緣內縮／外擴（去白邊）</span><strong id="valBgEdgeShift">0</strong></div>
+                <input id="slBgEdgeShift" type="range" min="-1" max="1" step="0.05" value="0" />
               </label>
               <label class="slider-item">
-                <div class="slider-meta"><span>主體邊緣羽化</span><strong id="valBgFeather">35%</strong></div>
-                <input id="slBgFeather" type="range" min="0" max="1" step="0.05" value="0.35" />
+                <div class="slider-meta"><span>主體邊緣羽化</span><strong id="valBgFeather">25%</strong></div>
+                <input id="slBgFeather" type="range" min="0" max="1" step="0.05" value="0.25" />
+              </label>
+              <label id="wrapBgSens" class="slider-item full-span hidden">
+                <div class="slider-meta"><span>離線色域靈敏度</span><strong id="valBgSens">50%</strong></div>
+                <input id="slBgSens" type="range" min="0.1" max="0.9" step="0.02" value="0.5" />
               </label>
               <label id="wrapBokehStrength" class="slider-item full-span hidden">
                 <div class="slider-meta"><span>景深虛化強度</span><strong id="valBokeh">65%</strong></div>
                 <input id="slBokeh" type="range" min="0.2" max="1" step="0.05" value="0.65" />
               </label>
             </div>
-            <div class="action-pill-row">
-              <button id="btnBgRefineNone" class="mini-action-btn active">一般檢視</button>
-              <button id="btnBgRefineKeep" class="mini-action-btn">＋保留主體</button>
-              <button id="btnBgRefineErase" class="mini-action-btn">－擦除背景</button>
-              <button id="btnBgRefineReset" class="mini-action-btn muted">重設修邊</button>
+
+            <!-- 放大手繪精修工具列 -->
+            <div class="refine-box">
+              <div class="refine-header">
+                <span>🔍 放大手繪修邊（可雙指／滾輪／上方 ＋ 放大至 6x）</span>
+              </div>
+              <div class="action-pill-row">
+                <button id="btnBgRefineNone" class="mini-action-btn active">一般檢視</button>
+                <button id="btnBgRefineKeep" class="mini-action-btn">＋保留主體</button>
+                <button id="btnBgRefineErase" class="mini-action-btn">－擦除背景</button>
+                <button id="btnBgRefineUndo" class="mini-action-btn">↶ 復原</button>
+                <button id="btnBgRefineRedo" class="mini-action-btn">↷ 重做</button>
+                <button id="btnBgRefineReset" class="mini-action-btn muted">重設修邊</button>
+              </div>
+              <div class="slider-grid">
+                <label class="slider-item">
+                  <div class="slider-meta"><span>精修筆刷大小</span><strong id="valBgBrushSize">32</strong></div>
+                  <input id="slBgBrushSize" type="range" min="0.005" max="0.10" step="0.002" value="0.032" />
+                </label>
+                <label class="slider-item">
+                  <div class="slider-meta"><span>筆刷柔邊羽化</span><strong id="valBgBrushSoft">45%</strong></div>
+                  <input id="slBgBrushSoft" type="range" min="0" max="1" step="0.05" value="0.45" />
+                </label>
+              </div>
             </div>
           </div>
 
