@@ -1,0 +1,10 @@
+.cache/
+build/
+Payload/
+*.ipa
+*.xcodeproj
+Sources/Resources/RealESRGAN_x4v3.mlpackage
+web/models/*.onnx
+.DS_Store
+__pycache__/
+*.pyc

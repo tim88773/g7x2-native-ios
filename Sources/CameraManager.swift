@@ -3,49 +3,147 @@ import CoreImage
 import Photos
 import SwiftUI
 import UIKit
+import Vision
 
-/// 原生 AVFoundation 相機控制器：
-/// - 支援 1200 萬畫素全解析靜態拍照（sessionPreset = .photo）
-/// - 即時 GPU 預覽林襄／G7x2 濾鏡
-/// - 原生硬體點擊對焦、測光、閃光燈與光學／數位變焦
-/// - 拍完 0 秒自動存入 iPhone 系統「照片」相簿
+/// 倒數自拍秒數
+enum TimerMode: Int, CaseIterable, Identifiable {
+    case off = 0
+    case s3 = 3
+    case s10 = 10
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "關"
+        case .s3: return "3s"
+        case .s10: return "10s"
+        }
+    }
+
+    var next: TimerMode {
+        switch self {
+        case .off: return .s3
+        case .s3: return .s10
+        case .s10: return .off
+        }
+    }
+}
+
+/// 前鏡頭螢幕柔光環補光模式
+enum ScreenFlashMode: String, CaseIterable, Identifiable {
+    case off = "關"
+    case softPink = "粉嫩柔光"
+    case coolWhite = "冷白補光"
+
+    var id: String { rawValue }
+
+    var next: ScreenFlashMode {
+        switch self {
+        case .off: return .softPink
+        case .softPink: return .coolWhite
+        case .coolWhite: return .off
+        }
+    }
+
+    var glowColor: Color {
+        switch self {
+        case .off: return .clear
+        case .softPink: return Color(red: 1.0, green: 0.86, blue: 0.92)
+        case .coolWhite: return Color(red: 0.93, green: 0.97, blue: 1.0)
+        }
+    }
+}
+
+/// 原生 AVFoundation 相機控制器（v2.0）：
+/// - 1200 萬畫素全解析靜態拍照 + 畫幅裁切（3:4 / 1:1 / 9:16）
+/// - 即時 GPU 林襄／G7x2 濾鏡 + 分層人像美肌預覽
+/// - Vision 即時人臉偵測與自動人像優先對焦測光
+/// - 前鏡頭螢幕柔光環補光（冷白 / 粉嫩）+ 倒數自拍（3s / 10s）
+/// - 硬體曝光補償 EV 滑桿 + 復古 CCD 日期戳記
+/// - 可選「拍後自動 Real-ESRGAN 超清強化」與直接存進系統相簿
 final class CameraManager: NSObject, ObservableObject {
     @Published var previewImage: CGImage?
     @Published var lastSavedThumbnail: UIImage?
+    @Published var lastCapturedImage: UIImage?
+
     @Published var isFlashOn: Bool = false
+    @Published var screenFlashMode: ScreenFlashMode = .softPink
+    @Published var isScreenFlashing: Bool = false
+
     @Published var isFrontCamera: Bool = false
     @Published var zoomFactor: CGFloat = 1.0
     @Published var maxZoomFactor: CGFloat = 5.0
+    @Published var exposureBias: Float = 0.0
+    @Published var minExposureBias: Float = -2.0
+    @Published var maxExposureBias: Float = 2.0
+
+    @Published var aspectRatio: AspectRatioMode = .ratio3x4
+    @Published var timerMode: TimerMode = .off
+    @Published var countdownRemaining: Int = 0
+    @Published var isFaceTrackingEnabled: Bool = true
+    @Published var detectedFaceBoxes: [CGRect] = [] // Normalized top-left coordinates (0..1)
+    @Published var isDateStampEnabled: Bool = false
+    @Published var autoAIEnhanceAfterCapture: Bool = false
+
     @Published var statusMessage: String?
     @Published var isCapturing: Bool = false
+    @Published var aiProcessingText: String?
     @Published var permissionDenied: Bool = false
 
     @Published var selectedPreset: FilterPreset = .linxiangFull {
         didSet {
+            selectedCustomPresetID = nil
             filterParams = selectedPreset.defaultParams
+            syncFilterState()
         }
     }
+    @Published var selectedCustomPresetID: UUID?
     @Published var filterParams: FilterParams = FilterPreset.linxiangFull.defaultParams
     @Published var isComparingOriginal: Bool = false
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.g7x2lab.flashcam.session")
     private let videoOutputQueue = DispatchQueue(label: "com.g7x2lab.flashcam.video", qos: .userInteractive)
+    private let faceQueue = DispatchQueue(label: "com.g7x2lab.flashcam.face", qos: .utility)
 
     private var currentDevice: AVCaptureDevice?
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
     private var isConfigured = false
 
-    // 執行緒安全快照（供即時預覽 Queue 讀取）
+    private var countdownTask: Task<Void, Never>?
+    private var savedScreenBrightness: CGFloat = 0.6
+
+    // 執行緒安全快照
     private let stateLock = NSLock()
     private var lockedParams: FilterParams = FilterPreset.linxiangFull.defaultParams
     private var lockedBypass: Bool = false
+    private var lockedAspect: AspectRatioMode = .ratio3x4
+    private var lockedDateStamp: Bool = false
+    private var lockedAutoAI: Bool = false
+    private var lockedFaceTracking: Bool = true
+
+    // 人臉偵測節流控制
+    private var lastFaceDetectTime: CFTimeInterval = 0
+    private var lastManualFocusTime: CFTimeInterval = 0
+    private var isFaceRequestRunning = false
+
+    func applyCustomPreset(_ preset: CustomFilterPreset) {
+        selectedCustomPresetID = preset.id
+        filterParams = preset.params
+        syncFilterState()
+        showToast("已套用配方：\(preset.name)")
+    }
 
     func syncFilterState() {
         stateLock.lock()
         lockedParams = filterParams
         lockedBypass = isComparingOriginal
+        lockedAspect = aspectRatio
+        lockedDateStamp = isDateStampEnabled
+        lockedAutoAI = autoAIEnhanceAfterCapture
+        lockedFaceTracking = isFaceTrackingEnabled
         stateLock.unlock()
     }
 
@@ -72,6 +170,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() {
+        cancelCountdown()
         sessionQueue.async { [weak self] in
             guard let self = self, self.session.isRunning else { return }
             self.session.stopRunning()
@@ -95,7 +194,6 @@ final class CameraManager: NSObject, ObservableObject {
         session.beginConfiguration()
         session.sessionPreset = .photo
 
-        // 預設使用後鏡頭廣角（畫質最高 1200 萬畫素），可一鍵切前鏡頭
         let position: AVCaptureDevice.Position = isFrontCamera ? .front : .back
         guard let device = bestCameraDevice(for: position),
               let input = try? AVCaptureDeviceInput(device: device) else {
@@ -106,18 +204,13 @@ final class CameraManager: NSObject, ObservableObject {
         if session.canAddInput(input) {
             session.addInput(input)
             currentDevice = device
-            DispatchQueue.main.async {
-                self.maxZoomFactor = min(device.activeFormat.videoMaxZoomFactor, 6.0)
-                self.zoomFactor = 1.0
-            }
+            updateDeviceLimits(device)
         }
 
-        // 靜態高畫質拍照輸出（sessionPreset = .photo 預設即為原生 1200 萬畫素）
         if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
         }
 
-        // 即時預覽畫面輸出
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -131,9 +224,18 @@ final class CameraManager: NSObject, ObservableObject {
         session.commitConfiguration()
     }
 
+    private func updateDeviceLimits(_ device: AVCaptureDevice) {
+        DispatchQueue.main.async {
+            self.maxZoomFactor = min(device.activeFormat.videoMaxZoomFactor, 6.0)
+            self.zoomFactor = 1.0
+            self.minExposureBias = max(-2.0, device.minExposureTargetBias)
+            self.maxExposureBias = min(2.0, device.maxExposureTargetBias)
+            self.exposureBias = 0.0
+        }
+    }
+
     private func bestCameraDevice(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        // 使用全機型最穩定的原生廣角主鏡頭（1200 萬畫素，避免多鏡頭虛擬裝置在部分 iOS 版本與 preset 衝突）
-        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
     }
 
     private func updateVideoConnectionOrientation() {
@@ -175,9 +277,9 @@ final class CameraManager: NSObject, ObservableObject {
                 self.currentDevice = device
                 DispatchQueue.main.async {
                     self.isFrontCamera = nextFront
-                    self.zoomFactor = 1.0
-                    self.maxZoomFactor = min(device.activeFormat.videoMaxZoomFactor, 6.0)
+                    self.detectedFaceBoxes = []
                 }
+                self.updateDeviceLimits(device)
             }
 
             self.updateVideoConnectionOrientation()
@@ -185,10 +287,26 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// 切換原生硬體閃光燈
+    /// 切換閃光燈（後鏡頭控制硬體閃燈；前鏡頭循環切換螢幕柔光補光色溫）
     func toggleFlash() {
-        isFlashOn.toggle()
-        showToast(isFlashOn ? "閃光燈：開" : "閃光燈：關")
+        if isFrontCamera {
+            screenFlashMode = screenFlashMode.next
+            showToast("自拍螢幕補光：\(screenFlashMode.rawValue)")
+        } else {
+            isFlashOn.toggle()
+            showToast(isFlashOn ? "硬體閃光燈：開" : "硬體閃光燈：關")
+        }
+    }
+
+    func cycleTimer() {
+        timerMode = timerMode.next
+        showToast("倒數自拍：\(timerMode.label)")
+    }
+
+    func cycleAspectRatio() {
+        aspectRatio = aspectRatio.next
+        syncFilterState()
+        showToast("畫幅比例：\(aspectRatio.rawValue)")
     }
 
     /// 原生硬體變焦
@@ -209,8 +327,29 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// 原生硬體點擊對焦與測光
-    func focus(at normalizedPoint: CGPoint) {
+    /// 原生硬體曝光補償 EV
+    func setExposureBias(_ bias: Float) {
+        let clamped = max(minExposureBias, min(bias, maxExposureBias))
+        DispatchQueue.main.async {
+            self.exposureBias = clamped
+        }
+        sessionQueue.async { [weak self] in
+            guard let device = self?.currentDevice else { return }
+            do {
+                try device.lockForConfiguration()
+                device.setExposureTargetBias(clamped, completionHandler: nil)
+                device.unlockForConfiguration()
+            } catch {
+                // 略過鎖定錯誤
+            }
+        }
+    }
+
+    /// 原生硬體點擊對焦與測光（手動對焦後 5 秒內優先保留使用者選點）
+    func focus(at normalizedPoint: CGPoint, isManual: Bool = true) {
+        if isManual {
+            lastManualFocusTime = CACurrentMediaTime()
+        }
         sessionQueue.async { [weak self] in
             guard let device = self?.currentDevice else { return }
             do {
@@ -230,6 +369,60 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    /// 觸發快門（支援倒數自拍與前鏡頭螢幕柔光補光環）
+    func triggerCapture(onShutterFire: @escaping () -> Void) {
+        guard !isCapturing else { return }
+
+        if countdownRemaining > 0 {
+            cancelCountdown()
+            return
+        }
+
+        if timerMode == .off {
+            fireCaptureWithOptionalScreenFlash(onShutterFire: onShutterFire)
+        } else {
+            let seconds = timerMode.rawValue
+            countdownRemaining = seconds
+            countdownTask = Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                for remaining in stride(from: seconds, through: 1, by: -1) {
+                    if Task.isCancelled { return }
+                    self.countdownRemaining = remaining
+                    let tick = UIImpactFeedbackGenerator(style: .light)
+                    tick.impactOccurred()
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                if Task.isCancelled { return }
+                self.countdownRemaining = 0
+                self.fireCaptureWithOptionalScreenFlash(onShutterFire: onShutterFire)
+            }
+        }
+    }
+
+    func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        DispatchQueue.main.async {
+            self.countdownRemaining = 0
+        }
+    }
+
+    private func fireCaptureWithOptionalScreenFlash(onShutterFire: @escaping () -> Void) {
+        if isFrontCamera && screenFlashMode != .off {
+            savedScreenBrightness = UIScreen.main.brightness
+            UIScreen.main.brightness = 1.0
+            isScreenFlashing = true
+            // 留 0.28 秒讓螢幕柔光把臉照亮並穩定自動測光
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+                onShutterFire()
+                self?.capturePhoto()
+            }
+        } else {
+            onShutterFire()
+            capturePhoto()
+        }
+    }
+
     /// 按下快門：拍攝完整 1200 萬畫素靜態照片並套用濾鏡直接存進相簿
     func capturePhoto() {
         guard !isCapturing else { return }
@@ -243,8 +436,7 @@ final class CameraManager: NSObject, ObservableObject {
             self.updateVideoConnectionOrientation()
 
             let settings = AVCapturePhotoSettings()
-
-            if let device = self.currentDevice, device.hasFlash {
+            if !self.isFrontCamera, let device = self.currentDevice, device.hasFlash {
                 settings.flashMode = self.isFlashOn ? .on : .off
             }
 
@@ -252,11 +444,29 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    private func saveJPEGToPhotoLibrary(_ jpegData: Data, width: Int, height: Int) {
+    /// 供「AI 修復工作坊」或相機存進系統相簿
+    func saveUIImageToPhotoLibrary(_ image: UIImage, toastPrefix: String = "已存進相簿") {
+        guard let jpegData = FilterEngine.shared.renderJPEGData(from: image, quality: 0.96) else {
+            showToast("圖片編碼失敗")
+            return
+        }
+        let w = Int(image.size.width * image.scale)
+        let h = Int(image.size.height * image.scale)
+        saveJPEGToPhotoLibrary(jpegData, width: w, height: h, previewUIImage: image, toastPrefix: toastPrefix)
+    }
+
+    private func saveJPEGToPhotoLibrary(
+        _ jpegData: Data,
+        width: Int,
+        height: Int,
+        previewUIImage: UIImage? = nil,
+        toastPrefix: String = "已存進相簿"
+    ) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async {
                     self?.isCapturing = false
+                    self?.aiProcessingText = nil
                     self?.showToast("請到設定允許相簿權限才能自動存圖")
                 }
                 return
@@ -268,11 +478,13 @@ final class CameraManager: NSObject, ObservableObject {
             }) { [weak self] success, error in
                 DispatchQueue.main.async {
                     self?.isCapturing = false
+                    self?.aiProcessingText = nil
                     if success {
-                        if let thumb = UIImage(data: jpegData) {
-                            self?.lastSavedThumbnail = thumb
+                        if let img = previewUIImage ?? UIImage(data: jpegData) {
+                            self?.lastSavedThumbnail = img
+                            self?.lastCapturedImage = img
                         }
-                        self?.showToast("已存進相簿（\(width)×\(height)）")
+                        self?.showToast("\(toastPrefix)（\(width)×\(height)）")
                     } else {
                         self?.showToast("儲存失敗：\(error?.localizedDescription ?? "未知錯誤")")
                     }
@@ -284,7 +496,7 @@ final class CameraManager: NSObject, ObservableObject {
     func showToast(_ message: String) {
         DispatchQueue.main.async {
             self.statusMessage = message
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
                 if self?.statusMessage == message {
                     self?.statusMessage = nil
                 }
@@ -293,7 +505,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 }
 
-// MARK: - 即時預覽 Frame 濾鏡渲染
+// MARK: - 即時預覽 Frame 濾鏡渲染 + Vision 人臉偵測優先對焦
 extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(
         _ output: AVCaptureOutput,
@@ -305,25 +517,82 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         stateLock.lock()
         let params = lockedParams
         let bypass = lockedBypass
+        let aspect = lockedAspect
+        let faceEnabled = lockedFaceTracking
         stateLock.unlock()
 
         let rawCI = CIImage(cvPixelBuffer: pixelBuffer)
-        let filteredCI = FilterEngine.shared.apply(to: rawCI, params: params, bypass: bypass)
+        let croppedCI = FilterEngine.shared.crop(rawCI, to: aspect)
+        let filteredCI = FilterEngine.shared.apply(to: croppedCI, params: params, bypass: bypass, isHighRes: false)
         guard let cgImg = FilterEngine.shared.renderCGImage(from: filteredCI) else { return }
 
         DispatchQueue.main.async {
             self.previewImage = cgImg
         }
+
+        // Vision 人臉偵測（每 0.35 秒執行一次，確保預覽維持流暢 30fps）
+        if faceEnabled {
+            let now = CACurrentMediaTime()
+            if !isFaceRequestRunning && (now - lastFaceDetectTime) > 0.35 {
+                lastFaceDetectTime = now
+                isFaceRequestRunning = true
+                runFaceDetection(on: croppedCI)
+            }
+        } else if !detectedFaceBoxes.isEmpty {
+            DispatchQueue.main.async {
+                self.detectedFaceBoxes = []
+            }
+        }
+    }
+
+    private func runFaceDetection(on ciImage: CIImage) {
+        faceQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer { self.isFaceRequestRunning = false }
+
+            let request = VNDetectFaceRectanglesRequest()
+            let handler = VNImageRequestHandler(ciImage: ciImage, orientation: .up, options: [:])
+            do {
+                try handler.perform([request])
+                let results = (request.results ?? [])
+                // Vision boundingBox 原點在左下 -> 轉為 SwiftUI 左上基準 (0..1)
+                let boxes = results.map { obs -> CGRect in
+                    let b = obs.boundingBox
+                    return CGRect(x: b.origin.x, y: 1.0 - b.origin.y - b.height, width: b.width, height: b.height)
+                }
+
+                DispatchQueue.main.async {
+                    self.detectedFaceBoxes = boxes
+                }
+
+                // 若偵測到人臉且使用者 5 秒內沒有手動點對焦，自動將測光／對焦點微調至最大人臉中心
+                if let primary = boxes.max(by: { $0.width * $0.height < $1.width * $1.height }),
+                   (CACurrentMediaTime() - self.lastManualFocusTime) > 5.0 {
+                    let center = CGPoint(x: primary.midX, y: primary.midY)
+                    self.focus(at: center, isManual: false)
+                }
+            } catch {
+                // 忽略單幀偵測失敗
+            }
+        }
     }
 }
 
-// MARK: - 1200 萬畫素靜態高畫質照片處理與自動存相簿
+// MARK: - 1200 萬畫素靜態高畫質照片處理、可選 Real-ESRGAN AI 修復與自動存相簿
 extension CameraManager: AVCapturePhotoCaptureDelegate {
     func photoOutput(
         _ output: AVCapturePhotoOutput,
         didFinishProcessingPhoto photo: AVCapturePhoto,
         error: Error?
     ) {
+        // 還原前鏡頭螢幕補光亮度
+        if isScreenFlashing {
+            DispatchQueue.main.async {
+                self.isScreenFlashing = false
+                UIScreen.main.brightness = self.savedScreenBrightness
+            }
+        }
+
         if let error = error {
             DispatchQueue.main.async {
                 self.isCapturing = false
@@ -343,20 +612,46 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
 
         stateLock.lock()
         let params = lockedParams
+        let aspect = lockedAspect
+        let useDateStamp = lockedDateStamp
+        let useAutoAI = lockedAutoAI
         stateLock.unlock()
 
-        let filteredCI = FilterEngine.shared.apply(to: rawCI, params: params, bypass: false)
-        let outWidth = Int(filteredCI.extent.width)
-        let outHeight = Int(filteredCI.extent.height)
+        let croppedCI = FilterEngine.shared.crop(rawCI, to: aspect)
+        let filteredCI = FilterEngine.shared.apply(to: croppedCI, params: params, bypass: false, isHighRes: true)
 
-        guard let jpegData = FilterEngine.shared.renderJPEGData(from: filteredCI, quality: 0.96) else {
+        guard let baseCG = FilterEngine.shared.renderCGImage(from: filteredCI) else {
             DispatchQueue.main.async {
                 self.isCapturing = false
-                self.showToast("圖片編碼失敗")
+                self.showToast("圖片渲染失敗")
             }
             return
         }
 
-        saveJPEGToPhotoLibrary(jpegData, width: outWidth, height: outHeight)
+        let baseUIImage = UIImage(cgImage: baseCG, scale: 1.0, orientation: .up)
+
+        if useAutoAI {
+            Task { [weak self] in
+                guard let self = self else { return }
+                let enhanced = await RealESRGANEngine.shared.enhance(
+                    image: baseUIImage,
+                    mode: .restore1x
+                ) { pct, msg in
+                    DispatchQueue.main.async {
+                        self.aiProcessingText = "\(msg) \(Int(pct * 100))%"
+                    }
+                }
+                let processed = enhanced ?? baseUIImage
+                let finalImage = useDateStamp
+                    ? FilterEngine.shared.overlayCCDDateStamp(on: processed)
+                    : processed
+                self.saveUIImageToPhotoLibrary(finalImage, toastPrefix: "AI 超清已存相簿")
+            }
+        } else {
+            let finalImage = useDateStamp
+                ? FilterEngine.shared.overlayCCDDateStamp(on: baseUIImage)
+                : baseUIImage
+            saveUIImageToPhotoLibrary(finalImage, toastPrefix: "已存進相簿")
+        }
     }
 }

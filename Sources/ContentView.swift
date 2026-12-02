@@ -3,13 +3,19 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
+    @StateObject private var customStore = CustomPresetStore()
 
     @State private var showGrid = false
     @State private var showTunePanel = false
     @State private var shutterFlashOpacity: Double = 0.0
     @State private var focusPoint: CGPoint?
     @State private var lastPinchZoom: CGFloat = 1.0
-    @State private var showLastPhotoSheet = false
+
+    @State private var showAIStudioSheet = false
+    @State private var studioInitialImage: UIImage?
+
+    @State private var showSavePresetAlert = false
+    @State private var newPresetName = ""
 
     private let accentPink = Color(red: 0.96, green: 0.66, blue: 0.77)
 
@@ -18,7 +24,7 @@ struct ContentView: View {
             Color(red: 0.04, green: 0.04, blue: 0.05)
                 .ignoresSafeArea()
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 topBar
                 cameraViewport
                 if showTunePanel {
@@ -31,11 +37,46 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
+            // 前鏡頭螢幕柔光補光環（自拍拍照瞬間全螢幕亮起柔光）
+            if camera.isScreenFlashing {
+                ZStack {
+                    camera.screenFlashMode.glowColor
+                        .ignoresSafeArea()
+                    RoundedRectangle(cornerRadius: 36, style: .continuous)
+                        .strokeBorder(Color.white, lineWidth: 28)
+                        .blur(radius: 14)
+                        .ignoresSafeArea()
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+
             // 快門閃爍動畫
             Color.white
                 .ignoresSafeArea()
                 .opacity(shutterFlashOpacity)
                 .allowsHitTesting(false)
+
+            // AI 後處理進度浮層
+            if let aiText = camera.aiProcessingText {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(accentPink)
+                        Text(aiText)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background(Color.black.opacity(0.86))
+                    .overlay(Capsule().stroke(accentPink.opacity(0.6), lineWidth: 1))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 120)
+                }
+                .allowsHitTesting(false)
+            }
 
             // 狀態提示 Toast
             if let message = camera.statusMessage {
@@ -71,95 +112,146 @@ struct ContentView: View {
         .onChange(of: camera.isComparingOriginal) { _ in
             camera.syncFilterState()
         }
-        .sheet(isPresented: $showLastPhotoSheet) {
-            if let img = camera.lastSavedThumbnail {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    VStack(spacing: 16) {
-                        HStack {
-                            Text("已自動存進系統相簿")
-                                .font(.headline)
-                                .foregroundColor(.white)
-                            Spacer()
-                            Button("完成") {
-                                showLastPhotoSheet = false
-                            }
-                            .foregroundColor(accentPink)
-                            .fontWeight(.bold)
-                        }
-                        .padding(.horizontal)
-                        .padding(.top, 16)
-
-                        Spacer()
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFit()
-                            .cornerRadius(14)
-                            .padding(.horizontal)
-                        Spacer()
-                    }
-                }
+        .onChange(of: camera.isFaceTrackingEnabled) { _ in
+            camera.syncFilterState()
+        }
+        .onChange(of: camera.isDateStampEnabled) { _ in
+            camera.syncFilterState()
+        }
+        .onChange(of: camera.autoAIEnhanceAfterCapture) { _ in
+            camera.syncFilterState()
+        }
+        .sheet(isPresented: $showAIStudioSheet) {
+            PhotoEnhanceStudioView(camera: camera, initialImage: studioInitialImage)
+        }
+        .alert("儲存自訂濾鏡配方", isPresented: $showSavePresetAlert) {
+            TextField("例如：夜拍冷白美肌", text: $newPresetName)
+            Button("取消", role: .cancel) {
+                newPresetName = ""
             }
+            Button("儲存") {
+                let saved = customStore.savePreset(name: newPresetName, params: camera.filterParams)
+                camera.selectedCustomPresetID = saved.id
+                camera.showToast("已儲存配方：\(saved.name)")
+                newPresetName = ""
+            }
+        } message: {
+            Text("將目前的濾鏡強度、美肌、銳化、亮度與柔光參數存為專屬預設。")
         }
     }
 
     // MARK: - 頂部工具列
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 6) {
+            // 閃光燈 / 自拍螢幕柔光補光
             Button {
                 camera.toggleFlash()
             } label: {
-                Image(systemName: camera.isFlashOn ? "bolt.fill" : "bolt.slash")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(camera.isFlashOn ? accentPink : .white)
-                    .frame(width: 42, height: 42)
-                    .background(Color.white.opacity(camera.isFlashOn ? 0.18 : 0.08))
+                let active = camera.isFrontCamera ? (camera.screenFlashMode != .off) : camera.isFlashOn
+                HStack(spacing: 3) {
+                    Image(systemName: camera.isFrontCamera
+                          ? (active ? "sun.max.fill" : "sun.max")
+                          : (active ? "bolt.fill" : "bolt.slash"))
+                        .font(.system(size: 14, weight: .semibold))
+                    if camera.isFrontCamera && active {
+                        Text(camera.screenFlashMode == .softPink ? "粉" : "白")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                }
+                .foregroundColor(active ? accentPink : .white)
+                .frame(height: 38)
+                .padding(.horizontal, camera.isFrontCamera && active ? 10 : 0)
+                .frame(minWidth: 38)
+                .background(Color.white.opacity(active ? 0.18 : 0.08))
+                .clipShape(Capsule())
+            }
+
+            // 倒數自拍（關 / 3s / 10s）
+            Button {
+                camera.cycleTimer()
+            } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 13, weight: .semibold))
+                    if camera.timerMode != .off {
+                        Text(camera.timerMode.label)
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                }
+                .foregroundColor(camera.timerMode != .off ? accentPink : .white)
+                .frame(height: 38)
+                .padding(.horizontal, camera.timerMode != .off ? 9 : 0)
+                .frame(minWidth: 38)
+                .background(Color.white.opacity(camera.timerMode != .off ? 0.18 : 0.08))
+                .clipShape(Capsule())
+            }
+
+            // 畫幅比例（3:4 / 1:1 / 9:16）
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    camera.cycleAspectRatio()
+                }
+            } label: {
+                Text(camera.aspectRatio.rawValue)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .frame(height: 38)
+                    .padding(.horizontal, 10)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(Capsule())
+            }
+
+            Spacer()
+
+            // 相簿 Real-ESRGAN AI 修復工作坊入口
+            Button {
+                studioInitialImage = nil
+                showAIStudioSheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("AI 修復")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundColor(.black)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(accentPink)
+                .clipShape(Capsule())
+            }
+
+            // 九宮格
+            Button {
+                showGrid.toggle()
+                camera.showToast(showGrid ? "九宮格：開" : "九宮格：關")
+            } label: {
+                Image(systemName: "grid")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(showGrid ? accentPink : .white)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(showGrid ? 0.18 : 0.08))
                     .clipShape(Circle())
             }
 
-            Spacer()
-
-            Text("12MP 原生直出")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(.white.opacity(0.85))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.08))
-                .clipShape(Capsule())
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                Button {
-                    showGrid.toggle()
-                    camera.showToast(showGrid ? "九宮格：開" : "九宮格：關")
-                } label: {
-                    Image(systemName: "grid")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(showGrid ? accentPink : .white)
-                        .frame(width: 42, height: 42)
-                        .background(Color.white.opacity(showGrid ? 0.18 : 0.08))
-                        .clipShape(Circle())
+            // 微調面板
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showTunePanel.toggle()
                 }
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showTunePanel.toggle()
-                    }
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(showTunePanel ? accentPink : .white)
-                        .frame(width: 42, height: 42)
-                        .background(Color.white.opacity(showTunePanel ? 0.18 : 0.08))
-                        .clipShape(Circle())
-                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(showTunePanel ? accentPink : .white)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(showTunePanel ? 0.18 : 0.08))
+                    .clipShape(Circle())
             }
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
-    // MARK: - 取景器畫面（支援點擊硬體對焦、雙指變焦、長按對比）
+    // MARK: - 取景器畫面（支援點擊硬體對焦、人臉追蹤框、雙指變焦、AI 自動超清、長按對比）
     private var cameraViewport: some View {
         GeometryReader { geo in
             ZStack {
@@ -191,6 +283,24 @@ struct ContentView: View {
                         .allowsHitTesting(false)
                 }
 
+                // Vision 人臉優先對焦測光框
+                if camera.isFaceTrackingEnabled {
+                    ForEach(Array(camera.detectedFaceBoxes.enumerated()), id: \.offset) { _, box in
+                        let rect = CGRect(
+                            x: box.origin.x * geo.size.width,
+                            y: box.origin.y * geo.size.height,
+                            width: box.size.width * geo.size.width,
+                            height: box.size.height * geo.size.height
+                        )
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(accentPink.opacity(0.82), style: StrokeStyle(lineWidth: 1.5, dash: [8, 5]))
+                            .frame(width: rect.width, height: rect.height)
+                            .position(x: rect.midX, y: rect.midY)
+                            .animation(.easeOut(duration: 0.18), value: box)
+                            .allowsHitTesting(false)
+                    }
+                }
+
                 // 原生硬體點擊對焦框
                 if let pt = focusPoint {
                     RoundedRectangle(cornerRadius: 8)
@@ -198,6 +308,23 @@ struct ContentView: View {
                         .frame(width: 72, height: 72)
                         .position(pt)
                         .allowsHitTesting(false)
+                }
+
+                // 復古 CCD 日期即時預覽角標
+                if camera.isDateStampEnabled {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Text(ccdPreviewDateString)
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(red: 1.0, green: 0.62, blue: 0.24))
+                                .shadow(color: Color(red: 1.0, green: 0.36, blue: 0.08).opacity(0.9), radius: 4)
+                                .padding(.trailing, 14)
+                                .padding(.bottom, 50)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
 
                 // 按住對比原圖浮標
@@ -216,11 +343,52 @@ struct ContentView: View {
                     .allowsHitTesting(false)
                 }
 
-                // 底部焦段與長按對比列
+                // 倒數自拍大數字浮層
+                if camera.countdownRemaining > 0 {
+                    ZStack {
+                        Color.black.opacity(0.28)
+                        VStack(spacing: 8) {
+                            Text("\(camera.countdownRemaining)")
+                                .font(.system(size: 92, weight: .heavy, design: .rounded))
+                                .foregroundColor(.white)
+                                .shadow(color: accentPink.opacity(0.75), radius: 14)
+                            Text("點快門可取消")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.8))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                // 底部快捷列：左「AI 超清開關」· 中「焦段」· 右「長按對比」
                 VStack {
                     Spacer()
                     HStack {
+                        // 拍後自動 Real-ESRGAN 超清開關
+                        Button {
+                            camera.autoAIEnhanceAfterCapture.toggle()
+                            camera.showToast(
+                                camera.autoAIEnhanceAfterCapture
+                                ? "拍後 Real-ESRGAN 超清：開"
+                                : "拍後 Real-ESRGAN 超清：關"
+                            )
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("AI超清")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundColor(camera.autoAIEnhanceAfterCapture ? .black : .white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(camera.autoAIEnhanceAfterCapture ? accentPink : Color.black.opacity(0.6))
+                            .clipShape(Capsule())
+                        }
+                        .padding(.leading, 10)
+
                         Spacer()
+
                         HStack(spacing: 4) {
                             ForEach([1.0, 1.5, 2.0], id: \.self) { z in
                                 Button {
@@ -241,8 +409,7 @@ struct ContentView: View {
                         .clipShape(Capsule())
 
                         Spacer()
-                    }
-                    .overlay(alignment: .trailing) {
+
                         // 長按對比原圖
                         HStack(spacing: 4) {
                             Image(systemName: "rectangle.lefthalf.inset.filled")
@@ -281,7 +448,7 @@ struct ContentView: View {
                             x: max(0, min(1, loc.x / geo.size.width)),
                             y: max(0, min(1, loc.y / geo.size.height))
                         )
-                        camera.focus(at: norm)
+                        camera.focus(at: norm, isManual: true)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                             if focusPoint == loc {
                                 focusPoint = nil
@@ -299,7 +466,7 @@ struct ContentView: View {
                     }
             )
         }
-        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .aspectRatio(camera.aspectRatio.widthOverHeight, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -307,42 +474,83 @@ struct ContentView: View {
         )
     }
 
-    // MARK: - 濾鏡微調面板
+    private var ccdPreviewDateString: String {
+        let f = DateFormatter()
+        f.dateFormat = "''yy  MM  dd"
+        return f.string(from: Date())
+    }
+
+    // MARK: - 濾鏡、美肌與相機參數微調面板
     private var tunePanel: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("濾鏡參數微調")
+        VStack(spacing: 7) {
+            HStack(spacing: 8) {
+                Text("濾鏡與相機微調")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.7))
+                    .foregroundColor(.white.opacity(0.75))
                 Spacer()
+
+                Button {
+                    camera.isFaceTrackingEnabled.toggle()
+                    camera.showToast(camera.isFaceTrackingEnabled ? "人臉優先對焦：開" : "人臉優先對焦：關")
+                } label: {
+                    Text(camera.isFaceTrackingEnabled ? "人臉對焦 ✓" : "人臉對焦")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(camera.isFaceTrackingEnabled ? .black : .white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(camera.isFaceTrackingEnabled ? accentPink : Color.white.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+
+                Button {
+                    camera.isDateStampEnabled.toggle()
+                    camera.showToast(camera.isDateStampEnabled ? "復古 CCD 日期：開" : "復古 CCD 日期：關")
+                } label: {
+                    Text(camera.isDateStampEnabled ? "CCD日期 ✓" : "CCD日期")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(camera.isDateStampEnabled ? .black : .white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(camera.isDateStampEnabled ? Color.orange : Color.white.opacity(0.1))
+                        .clipShape(Capsule())
+                }
+
+                Button("存配方") {
+                    newPresetName = ""
+                    showSavePresetAlert = true
+                }
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(accentPink)
+
                 Button("重設") {
                     camera.filterParams = camera.selectedPreset.defaultParams
+                    camera.setExposureBias(0.0)
                 }
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(accentPink)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white.opacity(0.7))
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 sliderItem(
-                    title: "強度",
+                    title: "濾鏡強度",
                     valueText: "\(Int(camera.filterParams.intensity * 100))%",
                     value: $camera.filterParams.intensity,
                     range: 0...1
                 )
                 sliderItem(
+                    title: "透亮美肌",
+                    valueText: "\(Int(camera.filterParams.skinSmooth * 100))%",
+                    value: $camera.filterParams.skinSmooth,
+                    range: 0...1
+                )
+            }
+
+            HStack(spacing: 12) {
+                sliderItem(
                     title: "清晰銳化",
                     valueText: "+\(Int(camera.filterParams.sharpen * 100))",
                     value: $camera.filterParams.sharpen,
                     range: 0...0.6
-                )
-            }
-
-            HStack(spacing: 14) {
-                sliderItem(
-                    title: "畫面亮度",
-                    valueText: String(format: "%+.2f", camera.filterParams.exposure),
-                    value: $camera.filterParams.exposure,
-                    range: -0.4...0.7
                 )
                 sliderItem(
                     title: "奶油柔光",
@@ -351,21 +559,39 @@ struct ContentView: View {
                     range: 0...0.5
                 )
             }
+
+            HStack(spacing: 12) {
+                sliderItem(
+                    title: "畫面亮度",
+                    valueText: String(format: "%+.2f", camera.filterParams.exposure),
+                    value: $camera.filterParams.exposure,
+                    range: -0.4...0.7
+                )
+                sliderItem(
+                    title: "硬體曝光 EV",
+                    valueText: String(format: "%+.1f", camera.exposureBias),
+                    value: Binding(
+                        get: { Double(camera.exposureBias) },
+                        set: { camera.setExposureBias(Float($0)) }
+                    ),
+                    range: Double(camera.minExposureBias)...Double(camera.maxExposureBias)
+                )
+            }
         }
-        .padding(12)
+        .padding(11)
         .background(Color.white.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
     private func sliderItem(title: String, valueText: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             HStack {
                 Text(title)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.7))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(.white.opacity(0.72))
                 Spacer()
                 Text(valueText)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.white)
             }
             Slider(value: value, in: range)
@@ -373,12 +599,47 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 濾鏡預設列
+    // MARK: - 濾鏡預設列（內建 6 組 + 自訂儲存配方）
     private var presetStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(customStore.presets) { custom in
+                    let isSelected = camera.selectedCustomPresetID == custom.id
+                    HStack(spacing: 4) {
+                        Button {
+                            camera.applyCustomPreset(custom)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 9))
+                                Text(custom.name)
+                                    .font(.system(size: 12, weight: .bold))
+                            }
+                            .foregroundColor(isSelected ? .white : accentPink)
+                        }
+                        if isSelected {
+                            Button {
+                                customStore.deletePreset(id: custom.id)
+                                camera.selectedCustomPresetID = nil
+                                camera.showToast("已刪除自訂配方")
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.white.opacity(0.75))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(isSelected ? accentPink.opacity(0.32) : Color.white.opacity(0.07))
+                    .overlay(
+                        Capsule().stroke(isSelected ? accentPink : accentPink.opacity(0.4), lineWidth: 1)
+                    )
+                    .clipShape(Capsule())
+                }
+
                 ForEach(FilterPreset.allCases) { preset in
-                    let isSelected = camera.selectedPreset == preset
+                    let isSelected = (camera.selectedCustomPresetID == nil && camera.selectedPreset == preset)
                     Button {
                         camera.selectedPreset = preset
                     } label: {
@@ -402,11 +663,10 @@ struct ContentView: View {
     // MARK: - 底部快門列
     private var shutterRow: some View {
         HStack {
-            // 左下角最近拍攝縮圖
+            // 左下角最近拍攝縮圖（點擊直接進入 Real-ESRGAN AI 修復工作坊）
             Button {
-                if camera.lastSavedThumbnail != nil {
-                    showLastPhotoSheet = true
-                }
+                studioInitialImage = camera.lastCapturedImage
+                showAIStudioSheet = true
             } label: {
                 Group {
                     if let thumb = camera.lastSavedThumbnail {
@@ -430,35 +690,42 @@ struct ContentView: View {
 
             Spacer()
 
-            // 快門按鈕
+            // 快門按鈕（倒數中可點取消）
             Button {
-                let haptic = UIImpactFeedbackGenerator(style: .medium)
-                haptic.impactOccurred()
+                camera.triggerCapture {
+                    let haptic = UIImpactFeedbackGenerator(style: .medium)
+                    haptic.impactOccurred()
 
-                withAnimation(.easeOut(duration: 0.08)) {
-                    shutterFlashOpacity = 0.75
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        shutterFlashOpacity = 0.0
+                    withAnimation(.easeOut(duration: 0.08)) {
+                        shutterFlashOpacity = 0.72
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            shutterFlashOpacity = 0.0
+                        }
                     }
                 }
-                camera.capturePhoto()
             } label: {
                 ZStack {
                     Circle()
-                        .stroke(Color.white.opacity(0.92), lineWidth: 4)
+                        .stroke(camera.countdownRemaining > 0 ? Color.red : Color.white.opacity(0.92), lineWidth: 4)
                         .frame(width: 74, height: 74)
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.white, Color(red: 0.99, green: 0.88, blue: 0.93)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                    if camera.countdownRemaining > 0 {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.red)
+                            .frame(width: 28, height: 28)
+                    } else {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [.white, Color(red: 0.99, green: 0.88, blue: 0.93)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                        .frame(width: 60, height: 60)
-                        .scaleEffect(camera.isCapturing ? 0.86 : 1.0)
+                            .frame(width: 60, height: 60)
+                            .scaleEffect(camera.isCapturing ? 0.86 : 1.0)
+                    }
                 }
             }
             .disabled(camera.isCapturing)
@@ -479,7 +746,7 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 }
 

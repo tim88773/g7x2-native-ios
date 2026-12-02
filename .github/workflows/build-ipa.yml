@@ -1,4 +1,4 @@
-name: Build Unsigned iOS IPA
+name: Build Unsigned iOS IPA (with Real-ESRGAN CoreML)
 
 on:
   push:
@@ -12,6 +12,31 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Python for Real-ESRGAN CoreML conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install PyTorch & CoreMLTools
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install "torch>=2.2,<2.6" "coremltools>=8.0" "numpy<2"
+
+      - name: Convert Official Real-ESRGAN (realesr-general-x4v3) to CoreML
+        run: |
+          python3 scripts/convert_realesrgan.py \
+            --format coreml \
+            --tile-size 128 \
+            --denoise 0.35 \
+            --coreml-output build/RealESRGAN_x4v3.mlpackage
+
+      - name: Compile CoreML mlpackage -> mlmodelc
+        run: |
+          mkdir -p build/CompiledModels
+          xcrun coremlcompiler compile build/RealESRGAN_x4v3.mlpackage build/CompiledModels
+          ls -lh build/CompiledModels/RealESRGAN_x4v3.mlmodelc
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -32,10 +57,12 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package FlashCam.ipa
+      - name: Embed RealESRGAN_x4v3.mlmodelc & Package FlashCam.ipa
         run: |
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/FlashCam.app Payload/
+          cp -r build/CompiledModels/RealESRGAN_x4v3.mlmodelc Payload/FlashCam.app/
+          ls -lh Payload/FlashCam.app/RealESRGAN_x4v3.mlmodelc
           zip -r FlashCam.ipa Payload
           ls -lh FlashCam.ipa
 

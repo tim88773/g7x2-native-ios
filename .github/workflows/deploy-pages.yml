@@ -1,0 +1,58 @@
+name: Deploy Web App to GitHub Pages (with Real-ESRGAN ONNX)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyTorch (CPU) & ONNX
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            "torch>=2.2,<2.6" "onnx>=1.16" "numpy<2"
+
+      - name: Convert Official Real-ESRGAN (realesr-general-x4v3) to ONNX
+        run: |
+          python3 scripts/convert_realesrgan.py \
+            --format onnx \
+            --tile-size 128 \
+            --denoise 0.35 \
+            --onnx-output web/models/realesr-general-x4v3.onnx
+          ls -lh web/models/realesr-general-x4v3.onnx
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Web Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "./web"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

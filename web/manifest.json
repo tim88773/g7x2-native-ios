@@ -1,0 +1,10 @@
+{
+  "name": "FlashCam G7 · Real-ESRGAN AI 濾鏡相機",
+  "short_name": "FlashCam G7",
+  "description": "林襄／G7x2 濾鏡相機 ＋ Real-ESRGAN AI 畫質修復工作坊（支援離線 WebGPU / WASM 推論）",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0a0a0d",
+  "theme_color": "#0a0a0d",
+  "orientation": "portrait"
+}

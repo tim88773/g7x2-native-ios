@@ -16,19 +16,20 @@ targets:
       - path: Sources
         excludes:
           - Info.plist
+          - Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.g7x2lab.flashcam
         PRODUCT_NAME: FlashCam
-        MARKETING_VERSION: "1.0.1"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "3"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "FlashCam G7"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
-        INFOPLIST_KEY_NSCameraUsageDescription: "需要使用相機以即時預覽濾鏡並拍攝 1200 萬畫素高畫質照片。"
-        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "需要相簿寫入權限，才能在拍照完成後自動將照片儲存到你的相簿。"
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "需要存取相簿以顯示最近拍攝的照片。"
+        INFOPLIST_KEY_NSCameraUsageDescription: "需要使用相機以即時預覽濾鏡、偵測人臉對焦並拍攝 1200 萬畫素高畫質照片。"
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "需要相簿寫入權限，才能在拍照與 AI 修復完成後自動將照片儲存到你的相簿。"
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "需要存取相簿以匯入照片進行 Real-ESRGAN AI 畫質修復與顯示最近拍攝的照片。"
         ENABLE_USER_SCRIPT_SANDBOXING: NO
