@@ -25,6 +25,7 @@ struct PhotoEnhanceStudioView: View {
     @State private var editor = PhotoEditorState()
     @State private var editParams: FilterParams = FilterPreset.linxiangFull.defaultParams
     @State private var selectedPreset: FilterPreset = .linxiangFull
+    @State private var selectedScene: ScenePreset?
     @State private var selectedCustomID: UUID?
     @State private var applyFilter: Bool = true
     @State private var applyDateStamp: Bool = false
@@ -45,9 +46,10 @@ struct PhotoEnhanceStudioView: View {
         case spotHeal = "污點／雜物移除"
         case localMask = "局部遮罩"
         case portraitBeauty = "人像美顏"
-        case wbSat = "白平衡與飽和"
+        case sceneGallery = "✨ 一鍵場景"
+        case wbSat = "白平衡"
         case hslMixer = "HSL 單色"
-        case filterPresets = "濾鏡預設集"
+        case filterPresets = "濾鏡預設"
         case aiBgRemove = "一鍵去背換底"
         case aiOutpaint = "AI 擴圖填充"
         case aiUpscale = "畫質修復放大"
@@ -199,6 +201,7 @@ struct PhotoEnhanceStudioView: View {
         .onAppear {
             editParams = camera.filterParams
             selectedPreset = camera.selectedPreset
+            selectedScene = camera.selectedScenePreset
             selectedCustomID = camera.selectedCustomPresetID
             applyDateStamp = camera.isDateStampEnabled
             if sourceImage == nil, let img = initialImage ?? camera.lastCapturedImage {
@@ -502,7 +505,13 @@ struct PhotoEnhanceStudioView: View {
         if aiBaseImage != nil { tags.append("Real-ESRGAN") }
         if editor.outpaint != .none { tags.append("AI擴圖") }
         if editor.bgRemoval.enabled { tags.append("AI去背") }
-        if applyFilter && selectedPreset != .original { tags.append(selectedPreset.rawValue) }
+        if applyFilter {
+            if let sc = selectedScene {
+                tags.append(sc.rawValue)
+            } else if selectedPreset != .original {
+                tags.append(selectedPreset.rawValue)
+            }
+        }
         return tags.isEmpty ? "編輯後" : tags.joined(separator: " + ")
     }
 
@@ -569,7 +578,7 @@ struct PhotoEnhanceStudioView: View {
                     switch cat {
                     case .compLight: activeSub = .cropPersp
                     case .localRetouch: activeSub = .spotHeal
-                    case .colorStyle: activeSub = .wbSat
+                    case .colorStyle: activeSub = .sceneGallery
                     case .aiTools: activeSub = .aiBgRemove
                     }
                 } label: {
@@ -589,7 +598,7 @@ struct PhotoEnhanceStudioView: View {
         switch activeCategory {
         case .compLight: return [.cropPersp, .lightTone, .detailSharp]
         case .localRetouch: return [.spotHeal, .localMask, .portraitBeauty]
-        case .colorStyle: return [.wbSat, .hslMixer, .filterPresets]
+        case .colorStyle: return [.sceneGallery, .wbSat, .hslMixer, .filterPresets]
         case .aiTools: return [.aiBgRemove, .aiOutpaint, .aiUpscale]
         }
     }
@@ -627,6 +636,7 @@ struct PhotoEnhanceStudioView: View {
                     case .spotHeal: spotHealPanel
                     case .localMask: localMaskPanel
                     case .portraitBeauty: portraitBeautyPanel
+                    case .sceneGallery: sceneGalleryPanel
                     case .wbSat: wbSatPanel
                     case .hslMixer: hslMixerPanel
                     case .filterPresets: filterPresetsPanel
@@ -809,6 +819,67 @@ struct PhotoEnhanceStudioView: View {
     }
 
     // MARK: - 3. 色彩與風格設定面板
+    private var sceneGalleryPanel: some View {
+        let cols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+        return VStack(spacing: 9) {
+            LazyVGrid(columns: cols, spacing: 7) {
+                ForEach(ScenePreset.allCases) { scene in
+                    let active = selectedScene == scene
+                    Button {
+                        selectedScene = scene
+                        selectedCustomID = nil
+                        editParams = scene.params
+                        applyFilter = true
+                        if scene.enableDateStamp {
+                            applyDateStamp = true
+                        }
+                        showBanner("已套用一鍵場景：\(scene.icon) \(scene.rawValue)")
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ZStack(alignment: .trailing) {
+                                LinearGradient(
+                                    colors: scene.swatchColors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                .frame(height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                                Text(scene.icon)
+                                    .font(.system(size: 12))
+                                    .padding(.trailing, 5)
+                            }
+                            Text(scene.rawValue)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text(scene.subtitle)
+                                .font(.system(size: 9))
+                                .foregroundColor(.white.opacity(0.62))
+                                .lineLimit(1)
+                        }
+                        .padding(6)
+                        .background(active ? accentPink.opacity(0.28) : Color.white.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(active ? accentPink : Color.white.opacity(0.12), lineWidth: active ? 1.5 : 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                studioSlider("場景總強度", "\(Int(editParams.intensity * 100))%", $editParams.intensity, 0...1)
+                studioSlider("底片顆粒", "\(Int(editParams.grain * 100))%", $editParams.grain, 0...1)
+            }
+            HStack(spacing: 10) {
+                studioSlider("電影暗角", "\(Int(editParams.vignette * 100))%", $editParams.vignette, 0...1)
+                studioSlider("復古褪色", "\(Int(editParams.fade * 100))%", $editParams.fade, 0...1)
+            }
+        }
+    }
+
     private var wbSatPanel: some View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
@@ -886,14 +957,16 @@ struct PhotoEnhanceStudioView: View {
                         let isSelected = selectedCustomID == custom.id
                         chipButton("★ \(custom.name)", active: isSelected) {
                             selectedCustomID = custom.id
+                            selectedScene = nil
                             editParams = custom.params
                             applyFilter = true
                         }
                     }
                     ForEach(FilterPreset.allCases) { preset in
-                        let isSelected = (selectedCustomID == nil && selectedPreset == preset)
+                        let isSelected = (selectedCustomID == nil && selectedScene == nil && selectedPreset == preset)
                         chipButton(preset.rawValue, active: isSelected) {
                             selectedCustomID = nil
+                            selectedScene = nil
                             selectedPreset = preset
                             editParams = preset.defaultParams
                             if preset != .original { applyFilter = true }
@@ -1173,6 +1246,7 @@ struct PhotoEnhanceStudioView: View {
         stagePan = .zero
         stagePanMode = false
         selectedPreset = .original
+        selectedScene = nil
         selectedCustomID = nil
         editParams = FilterPreset.original.defaultParams
         applyDateStamp = false

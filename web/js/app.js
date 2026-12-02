@@ -2,6 +2,7 @@ import {
   BUILTIN_PRESETS,
   CustomPresetManager,
   HSL_CHANNELS,
+  SCENE_PRESETS,
   applyHighResFilterPipeline,
   createDefaultHSL,
   drawCCDDateStampOnCanvas,
@@ -85,7 +86,7 @@ const state = {
   activeSub: {
     compLight: 'cropPersp',
     localRetouch: 'spotHeal',
-    colorStyle: 'wbSat',
+    colorStyle: 'sceneGallery',
     aiTools: 'aiBgRemove',
   },
   activeHslChannel: 'red',
@@ -279,6 +280,15 @@ const el = {
   valEdEyes: $('valEdEyes'),
 
   // 3. Color & Style
+  sceneGrid: $('sceneGrid'),
+  slSceneStrength: $('slSceneStrength'),
+  valSceneStrength: $('valSceneStrength'),
+  slEdGrain: $('slEdGrain'),
+  valEdGrain: $('valEdGrain'),
+  slEdVignette: $('slEdVignette'),
+  valEdVignette: $('valEdVignette'),
+  slEdFade: $('slEdFade'),
+  valEdFade: $('valEdFade'),
   slEdTemp: $('slEdTemp'),
   valEdTemp: $('valEdTemp'),
   slEdTint: $('slEdTint'),
@@ -671,6 +681,14 @@ function syncAllUIFromState() {
   el.valEdEyes.textContent = `${Math.round(p.eyeEnlarge * 100)}%`;
 
   // 3. Color & HSL
+  el.slSceneStrength.value = p.intensity;
+  el.valSceneStrength.textContent = `${Math.round(p.intensity * 100)}%`;
+  el.slEdGrain.value = p.grain;
+  el.valEdGrain.textContent = `${Math.round(p.grain * 100)}%`;
+  el.slEdVignette.value = p.vignette;
+  el.valEdVignette.textContent = `${Math.round(p.vignette * 100)}%`;
+  el.slEdFade.value = p.fade;
+  el.valEdFade.textContent = `${Math.round(p.fade * 100)}%`;
   el.slEdTemp.value = p.coolTemp;
   el.valEdTemp.textContent = `${Math.round(p.coolTemp)}K`;
   el.slEdTint.value = p.pinkTint;
@@ -682,6 +700,7 @@ function syncAllUIFromState() {
   el.slEdIntensity.value = p.intensity;
   el.valEdIntensity.textContent = `${Math.round(p.intensity * 100)}%`;
 
+  renderSceneGrid();
   renderHslChannelRow();
   syncActiveHslSliders();
 
@@ -766,6 +785,38 @@ function renderCropRatioRow() {
       scheduleStudioReRender(true);
     });
     el.cropRatioRow.appendChild(btn);
+  }
+}
+
+function applyOneClickScene(scene) {
+  state.activePresetId = scene.id;
+  state.activePresetName = scene.name;
+  state.params = normalizeParams(scene.params);
+  if (scene.enableDateStamp) {
+    setDateStampState(true);
+  }
+  el.chkStudioFilter.checked = true;
+  syncAllUIFromState();
+  renderPresetStrip();
+  if (state.activeTab === 'studio' && state.studioSourceCanvas) {
+    scheduleStudioReRender(true);
+  }
+  showToast(`已套用一鍵場景：${scene.icon} ${scene.name}`);
+}
+
+function renderSceneGrid() {
+  if (!el.sceneGrid) return;
+  el.sceneGrid.innerHTML = '';
+  for (const scene of SCENE_PRESETS) {
+    const card = document.createElement('button');
+    card.className = `scene-card ${state.activePresetId === scene.id ? 'active' : ''}`;
+    card.innerHTML = `
+      <div class="scene-swatch" style="background:${scene.swatch}"><span>${scene.icon}</span></div>
+      <div class="scene-name">${scene.name}</div>
+      <div class="scene-sub">${scene.subtitle}</div>
+    `;
+    card.addEventListener('click', () => applyOneClickScene(scene));
+    el.sceneGrid.appendChild(card);
   }
 }
 
@@ -1040,6 +1091,10 @@ bindParamSlider(el.slEdSlim, 'faceSlim');
 bindParamSlider(el.slEdEyes, 'eyeEnlarge');
 
 // 3. Color & HSL controls
+bindParamSlider(el.slSceneStrength, 'intensity');
+bindParamSlider(el.slEdGrain, 'grain');
+bindParamSlider(el.slEdVignette, 'vignette');
+bindParamSlider(el.slEdFade, 'fade');
 bindParamSlider(el.slEdTemp, 'coolTemp');
 bindParamSlider(el.slEdTint, 'pinkTint');
 bindParamSlider(el.slEdVibrance, 'vibrance');
@@ -1259,6 +1314,7 @@ el.chkStudioFilter.addEventListener('change', () => scheduleStudioReRender(true)
 el.btnResetParams.addEventListener('click', () => {
   const found =
     BUILTIN_PRESETS.find((p) => p.id === state.activePresetId) ||
+    SCENE_PRESETS.find((p) => p.id === state.activePresetId) ||
     customStore.presets.find((p) => p.id === state.activePresetId) ||
     BUILTIN_PRESETS[0];
   state.params = normalizeParams(found.params);
@@ -1304,14 +1360,26 @@ el.btnConfirmModal.addEventListener('click', () => {
 
 function renderPresetStrip() {
   el.presetStrip.innerHTML = '';
-  const all = [...customStore.presets, ...BUILTIN_PRESETS];
+  const all = [
+    ...customStore.presets,
+    ...SCENE_PRESETS.map((s) => ({ ...s, isScene: true })),
+    ...BUILTIN_PRESETS,
+  ];
   for (const preset of all) {
     const btn = document.createElement('button');
     const isActive = preset.id === state.activePresetId;
     btn.className = `preset-pill ${preset.isCustom ? 'custom' : ''} ${isActive ? 'active' : ''}`;
-    btn.textContent = preset.isCustom ? `★ ${preset.name}` : preset.name;
+    btn.textContent = preset.isCustom
+      ? `★ ${preset.name}`
+      : preset.isScene
+      ? `${preset.icon} ${preset.name}`
+      : preset.name;
 
     btn.addEventListener('click', () => {
+      if (preset.isScene) {
+        applyOneClickScene(preset);
+        return;
+      }
       state.activePresetId = preset.id;
       state.activePresetName = preset.name;
       state.params = normalizeParams(preset.params);

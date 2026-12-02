@@ -94,10 +94,12 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var selectedPreset: FilterPreset = .linxiangFull {
         didSet {
             selectedCustomPresetID = nil
+            selectedScenePreset = nil
             filterParams = selectedPreset.defaultParams
             syncFilterState()
         }
     }
+    @Published var selectedScenePreset: ScenePreset?
     @Published var selectedCustomPresetID: UUID?
     @Published var filterParams: FilterParams = FilterPreset.linxiangFull.defaultParams
     @Published var isComparingOriginal: Bool = false
@@ -131,9 +133,21 @@ final class CameraManager: NSObject, ObservableObject {
 
     func applyCustomPreset(_ preset: CustomFilterPreset) {
         selectedCustomPresetID = preset.id
+        selectedScenePreset = nil
         filterParams = preset.params
         syncFilterState()
         showToast("已套用配方：\(preset.name)")
+    }
+
+    func applyScenePreset(_ scene: ScenePreset) {
+        selectedScenePreset = scene
+        selectedCustomPresetID = nil
+        filterParams = scene.params
+        if scene.enableDateStamp {
+            isDateStampEnabled = true
+        }
+        syncFilterState()
+        showToast("已套用一鍵場景：\(scene.icon) \(scene.rawValue)")
     }
 
     func syncFilterState() {

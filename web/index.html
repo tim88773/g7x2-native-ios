@@ -382,13 +382,37 @@
         <!-- ========== 分類 3：色彩與風格設定 ========== -->
         <div id="panelColorStyle" class="cat-panel">
           <div class="sub-pills">
-            <button class="sub-pill active" data-sub="wbSat">白平衡與飽和</button>
-            <button class="sub-pill" data-sub="hslMixer">HSL 單色微調</button>
-            <button class="sub-pill" data-sub="filterPresets">濾鏡／預設集</button>
+            <button class="sub-pill active" data-sub="sceneGallery">✨ 一鍵場景</button>
+            <button class="sub-pill" data-sub="wbSat">白平衡與飽和</button>
+            <button class="sub-pill" data-sub="hslMixer">HSL 單色</button>
+            <button class="sub-pill" data-sub="filterPresets">濾鏡／配方</button>
+          </div>
+
+          <!-- 3-0: 一鍵風格場景（復古灰階、萊卡銀鹽、黃金日落、王家衛港風等 12 組） -->
+          <div id="subSceneGallery" class="sub-panel active">
+            <div id="sceneGrid" class="scene-grid"></div>
+            <div class="slider-grid">
+              <label class="slider-item">
+                <div class="slider-meta"><span>場景總強度</span><strong id="valSceneStrength">30%</strong></div>
+                <input id="slSceneStrength" type="range" min="0" max="1" step="0.01" value="0.30" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>底片顆粒</span><strong id="valEdGrain">0%</strong></div>
+                <input id="slEdGrain" type="range" min="0" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>電影暗角</span><strong id="valEdVignette">0%</strong></div>
+                <input id="slEdVignette" type="range" min="0" max="1" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <div class="slider-meta"><span>復古褪色黑階</span><strong id="valEdFade">0%</strong></div>
+                <input id="slEdFade" type="range" min="0" max="1" step="0.02" value="0" />
+              </label>
+            </div>
           </div>
 
           <!-- 3A: 白平衡、自然飽和度與鮮豔度 -->
-          <div id="subWbSat" class="sub-panel active">
+          <div id="subWbSat" class="sub-panel">
             <div class="slider-grid">
               <label class="slider-item">
                 <div class="slider-meta"><span>色溫（冷藍 ↔ 暖黃）</span><strong id="valEdTemp">5950K</strong></div>

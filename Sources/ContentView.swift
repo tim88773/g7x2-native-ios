@@ -638,8 +638,26 @@ struct ContentView: View {
                     .clipShape(Capsule())
                 }
 
+                ForEach(ScenePreset.allCases) { scene in
+                    let isSelected = (camera.selectedCustomPresetID == nil && camera.selectedScenePreset == scene)
+                    Button {
+                        camera.applyScenePreset(scene)
+                    } label: {
+                        Text("\(scene.icon) \(scene.rawValue)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(isSelected ? .white : .white.opacity(0.75))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(isSelected ? accentPink.opacity(0.28) : Color.white.opacity(0.07))
+                            .overlay(
+                                Capsule().stroke(isSelected ? accentPink : Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .clipShape(Capsule())
+                    }
+                }
+
                 ForEach(FilterPreset.allCases) { preset in
-                    let isSelected = (camera.selectedCustomPresetID == nil && camera.selectedPreset == preset)
+                    let isSelected = (camera.selectedCustomPresetID == nil && camera.selectedScenePreset == nil && camera.selectedPreset == preset)
                     Button {
                         camera.selectedPreset = preset
                     } label: {

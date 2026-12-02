@@ -334,7 +334,314 @@ enum FilterPreset: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// 可即時微調與儲存的完整濾鏡／光影／色彩／HSL／美顏參數
+/// 12 組一鍵風格場景（復古灰階、萊卡銀鹽、黃金日落、賽博霓虹、王家衛港風等）
+enum ScenePreset: String, CaseIterable, Identifiable {
+    case vintageGray = "復古灰階"
+    case leicaBW = "萊卡銀鹽"
+    case goldenSunset = "黃金日落"
+    case cyberpunk = "賽博霓虹"
+    case cozyCafe = "復古咖啡"
+    case sakuraAiry = "櫻花日系"
+    case seaside = "海島清藍"
+    case rainyForest = "雨天森系"
+    case moodyStreet = "街頭暗調"
+    case y2kCCD = "千禧 CCD"
+    case polaroid = "寶麗來褪色"
+    case hkCinema = "王家衛港風"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .vintageGray: return "🎞"
+        case .leicaBW: return "📷"
+        case .goldenSunset: return "🌅"
+        case .cyberpunk: return "🌃"
+        case .cozyCafe: return "☕"
+        case .sakuraAiry: return "🌸"
+        case .seaside: return "🌊"
+        case .rainyForest: return "🌧"
+        case .moodyStreet: return "🏙"
+        case .y2kCCD: return "📼"
+        case .polaroid: return "🖼"
+        case .hkCinema: return "🎬"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .vintageGray: return "懷舊暖銀黑白 · 顆粒暗角"
+        case .leicaBW: return "高對比冷銀黑白 · 紀實質感"
+        case .goldenSunset: return "夕陽琥珀暖金 · 奶油逆光"
+        case .cyberpunk: return "青藍夜色 · 品紅霓虹光影"
+        case .cozyCafe: return "焦糖暖棕膠片 · 溫柔午後"
+        case .sakuraAiry: return "粉嫩空氣高調 · 透亮仙氣"
+        case .seaside: return "通透蔚藍晴空 · 夏日清新"
+        case .rainyForest: return "靜謐冷青綠 · 柔霧電影感"
+        case .moodyStreet: return "低調黑金反差 · 聚焦主體"
+        case .y2kCCD: return "2000 年閃光數位機"
+        case .polaroid: return "濃厚霧感黑階 · 拍立得暖白"
+        case .hkCinema: return "90 年代青綠暗部 · 霓虹暖黃"
+        }
+    }
+
+    var swatchColors: [Color] {
+        switch self {
+        case .vintageGray: return [Color(red: 0.18, green: 0.16, blue: 0.15), Color(red: 0.85, green: 0.82, blue: 0.76)]
+        case .leicaBW: return [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.90, green: 0.92, blue: 0.94)]
+        case .goldenSunset: return [Color(red: 0.30, green: 0.12, blue: 0.25), Color(red: 1.0, green: 0.82, blue: 0.49)]
+        case .cyberpunk: return [Color(red: 0.04, green: 0.09, blue: 0.19), Color(red: 1.0, green: 0.16, blue: 0.52)]
+        case .cozyCafe: return [Color(red: 0.23, green: 0.14, blue: 0.09), Color(red: 0.90, green: 0.78, blue: 0.63)]
+        case .sakuraAiry: return [Color(red: 0.95, green: 0.65, blue: 0.78), Color(red: 1.0, green: 0.95, blue: 0.98)]
+        case .seaside: return [Color(red: 0.06, green: 0.42, blue: 0.66), Color(red: 0.84, green: 0.97, blue: 1.0)]
+        case .rainyForest: return [Color(red: 0.09, green: 0.16, blue: 0.15), Color(red: 0.65, green: 0.77, blue: 0.74)]
+        case .moodyStreet: return [Color(red: 0.05, green: 0.06, blue: 0.08), Color(red: 0.71, green: 0.55, blue: 0.35)]
+        case .y2kCCD: return [Color(red: 0.15, green: 0.22, blue: 0.24), Color(red: 0.96, green: 0.90, blue: 0.78)]
+        case .polaroid: return [Color(red: 0.31, green: 0.27, blue: 0.25), Color(red: 0.96, green: 0.92, blue: 0.85)]
+        case .hkCinema: return [Color(red: 0.04, green: 0.17, blue: 0.14), Color(red: 0.90, green: 0.66, blue: 0.24)]
+        }
+    }
+
+    var enableDateStamp: Bool {
+        self == .y2kCCD
+    }
+
+    var params: FilterParams {
+        switch self {
+        case .vintageGray:
+            return FilterParams(
+                intensity: 1.0,
+                effectiveScale: 1.0,
+                exposure: 0.04,
+                highlights: -0.22,
+                shadows: 0.14,
+                contrast: 1.14,
+                saturation: 0.0,
+                vibrance: 0.0,
+                sharpen: 0.18,
+                grain: 0.38,
+                vignette: 0.42,
+                fade: 0.34,
+                sepia: 0.24
+            )
+        case .leicaBW:
+            return FilterParams(
+                intensity: 1.0,
+                effectiveScale: 1.0,
+                exposure: 0.02,
+                highlights: 0.12,
+                shadows: -0.22,
+                coolTemp: 5800,
+                contrast: 1.34,
+                saturation: 0.0,
+                sharpen: 0.30,
+                grain: 0.26,
+                vignette: 0.48,
+                fade: 0.08
+            )
+        case .goldenSunset:
+            var hsl = HSLAdjustments()
+            hsl.orange = HSLBand(hue: -6, saturation: 24, luminance: 8)
+            hsl.yellow = HSLBand(hue: -14, saturation: 22, luminance: 6)
+            return FilterParams(
+                intensity: 0.92,
+                effectiveScale: 1.0,
+                exposure: 0.14,
+                highlights: -0.24,
+                shadows: 0.28,
+                coolTemp: 8150,
+                pinkTint: 12,
+                contrast: 1.06,
+                saturation: 1.10,
+                vibrance: 0.28,
+                bloom: 0.24,
+                vignette: 0.28,
+                fade: 0.14,
+                hsl: hsl
+            )
+        case .cyberpunk:
+            var hsl = HSLAdjustments()
+            hsl.cyan = HSLBand(hue: 0, saturation: 42, luminance: 6)
+            hsl.blue = HSLBand(hue: -10, saturation: 34, luminance: -8)
+            hsl.magenta = HSLBand(hue: 6, saturation: 44, luminance: 8)
+            return FilterParams(
+                intensity: 0.92,
+                effectiveScale: 1.0,
+                exposure: 0.04,
+                highlights: -0.15,
+                shadows: 0.12,
+                coolTemp: 5200,
+                pinkTint: 22,
+                contrast: 1.22,
+                saturation: 1.18,
+                vibrance: 0.35,
+                bloom: 0.22,
+                sharpen: 0.22,
+                vignette: 0.44,
+                hsl: hsl
+            )
+        case .cozyCafe:
+            var hsl = HSLAdjustments()
+            hsl.orange = HSLBand(hue: -5, saturation: 12, luminance: 4)
+            hsl.green = HSLBand(hue: -18, saturation: -32, luminance: -8)
+            hsl.blue = HSLBand(hue: 0, saturation: -26, luminance: -4)
+            return FilterParams(
+                intensity: 0.90,
+                effectiveScale: 1.0,
+                exposure: 0.06,
+                highlights: -0.26,
+                shadows: 0.22,
+                coolTemp: 7600,
+                pinkTint: 4,
+                contrast: 1.04,
+                saturation: 0.84,
+                vibrance: 0.10,
+                bloom: 0.14,
+                grain: 0.24,
+                vignette: 0.32,
+                fade: 0.24,
+                sepia: 0.14,
+                hsl: hsl
+            )
+        case .sakuraAiry:
+            return FilterParams(
+                intensity: 0.88,
+                effectiveScale: 1.0,
+                exposure: 0.22,
+                brightness: 0.05,
+                highlights: -0.18,
+                shadows: 0.36,
+                coolTemp: 6200,
+                pinkTint: 24,
+                contrast: 0.92,
+                saturation: 0.94,
+                vibrance: 0.18,
+                bloom: 0.22,
+                skinSmooth: 0.24,
+                skinBrighten: 0.14,
+                fade: 0.16
+            )
+        case .seaside:
+            var hsl = HSLAdjustments()
+            hsl.cyan = HSLBand(hue: -4, saturation: 36, luminance: 8)
+            hsl.blue = HSLBand(hue: -12, saturation: 30, luminance: 6)
+            hsl.yellow = HSLBand(hue: 4, saturation: 12, luminance: 4)
+            return FilterParams(
+                intensity: 0.88,
+                effectiveScale: 1.0,
+                exposure: 0.16,
+                highlights: -0.20,
+                shadows: 0.24,
+                coolTemp: 5650,
+                pinkTint: -2,
+                contrast: 1.06,
+                saturation: 1.04,
+                vibrance: 0.36,
+                sharpen: 0.18,
+                hsl: hsl
+            )
+        case .rainyForest:
+            var hsl = HSLAdjustments()
+            hsl.green = HSLBand(hue: 14, saturation: -12, luminance: -8)
+            hsl.yellow = HSLBand(hue: 16, saturation: -24, luminance: -6)
+            return FilterParams(
+                intensity: 0.90,
+                effectiveScale: 1.0,
+                exposure: -0.04,
+                highlights: -0.30,
+                shadows: 0.18,
+                coolTemp: 5500,
+                pinkTint: -14,
+                contrast: 1.08,
+                saturation: 0.80,
+                vibrance: 0.16,
+                grain: 0.20,
+                vignette: 0.34,
+                fade: 0.24,
+                hsl: hsl
+            )
+        case .moodyStreet:
+            var hsl = HSLAdjustments()
+            hsl.orange = HSLBand(hue: -4, saturation: 24, luminance: 4)
+            hsl.blue = HSLBand(hue: -8, saturation: -18, luminance: -12)
+            hsl.green = HSLBand(hue: 0, saturation: -42, luminance: -10)
+            return FilterParams(
+                intensity: 0.92,
+                effectiveScale: 1.0,
+                exposure: -0.14,
+                highlights: -0.18,
+                shadows: -0.26,
+                coolTemp: 6150,
+                contrast: 1.24,
+                saturation: 0.78,
+                vibrance: 0.18,
+                sharpen: 0.26,
+                grain: 0.22,
+                vignette: 0.56,
+                fade: 0.10,
+                hsl: hsl
+            )
+        case .y2kCCD:
+            return FilterParams(
+                intensity: 0.90,
+                effectiveScale: 1.0,
+                exposure: 0.20,
+                shadowLift: 0.32,
+                highlightProtect: 0.84,
+                coolTemp: 5850,
+                pinkTint: -8,
+                contrast: 1.10,
+                saturation: 0.94,
+                bloom: 0.24,
+                sharpen: 0.22,
+                grain: 0.30,
+                vignette: 0.26,
+                fade: 0.18
+            )
+        case .polaroid:
+            return FilterParams(
+                intensity: 0.94,
+                effectiveScale: 1.0,
+                exposure: 0.12,
+                highlights: -0.22,
+                shadows: 0.26,
+                coolTemp: 7200,
+                pinkTint: 8,
+                contrast: 0.92,
+                saturation: 0.82,
+                bloom: 0.16,
+                grain: 0.32,
+                vignette: 0.36,
+                fade: 0.48,
+                sepia: 0.16
+            )
+        case .hkCinema:
+            var hsl = HSLAdjustments()
+            hsl.red = HSLBand(hue: -6, saturation: 26, luminance: -4)
+            hsl.yellow = HSLBand(hue: -10, saturation: 24, luminance: 4)
+            hsl.green = HSLBand(hue: 12, saturation: 22, luminance: -6)
+            return FilterParams(
+                intensity: 0.94,
+                effectiveScale: 1.0,
+                exposure: 0.02,
+                highlights: -0.18,
+                shadows: 0.14,
+                coolTemp: 7100,
+                pinkTint: -18,
+                contrast: 1.18,
+                saturation: 1.06,
+                vibrance: 0.18,
+                bloom: 0.18,
+                grain: 0.36,
+                vignette: 0.44,
+                fade: 0.22,
+                hsl: hsl
+            )
+        }
+    }
+}
+
+/// 可即時微調與儲存的完整濾鏡／光影／色彩／HSL／場景／美顏參數
 struct FilterParams: Equatable, Codable {
     var intensity: Double = 0.30        // 0.0 ~ 1.0
     var effectiveScale: Double = 1.0    // 內部倍率
@@ -357,6 +664,10 @@ struct FilterParams: Equatable, Codable {
     var rosyTone: Double = 0.0          // 氣色紅潤 (0.0 ~ 1.0)
     var faceSlim: Double = 0.0          // 自然瘦臉 (0.0 ~ 1.0)
     var eyeEnlarge: Double = 0.0        // 大眼明眸 (0.0 ~ 1.0)
+    var grain: Double = 0.0             // 底片顆粒 (0.0 ~ 1.0)
+    var vignette: Double = 0.0          // 電影暗角 (0.0 ~ 1.0)
+    var fade: Double = 0.0              // 霧感褪色黑階 (0.0 ~ 1.0)
+    var sepia: Double = 0.0             // 復古暖棕／銀鹽單色調 (0.0 ~ 1.0)
     var hsl: HSLAdjustments = HSLAdjustments()
 
     init(
@@ -381,6 +692,10 @@ struct FilterParams: Equatable, Codable {
         rosyTone: Double = 0.0,
         faceSlim: Double = 0.0,
         eyeEnlarge: Double = 0.0,
+        grain: Double = 0.0,
+        vignette: Double = 0.0,
+        fade: Double = 0.0,
+        sepia: Double = 0.0,
         hsl: HSLAdjustments = HSLAdjustments()
     ) {
         self.intensity = intensity
@@ -404,6 +719,10 @@ struct FilterParams: Equatable, Codable {
         self.rosyTone = rosyTone
         self.faceSlim = faceSlim
         self.eyeEnlarge = eyeEnlarge
+        self.grain = grain
+        self.vignette = vignette
+        self.fade = fade
+        self.sepia = sepia
         self.hsl = hsl
     }
 
@@ -431,6 +750,10 @@ struct FilterParams: Equatable, Codable {
         rosyTone = try c.decodeIfPresent(Double.self, forKey: .rosyTone) ?? 0.0
         faceSlim = try c.decodeIfPresent(Double.self, forKey: .faceSlim) ?? 0.0
         eyeEnlarge = try c.decodeIfPresent(Double.self, forKey: .eyeEnlarge) ?? 0.0
+        grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? 0.0
+        vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0.0
+        fade = try c.decodeIfPresent(Double.self, forKey: .fade) ?? 0.0
+        sepia = try c.decodeIfPresent(Double.self, forKey: .sepia) ?? 0.0
         hsl = try c.decodeIfPresent(HSLAdjustments.self, forKey: .hsl) ?? HSLAdjustments()
     }
 
@@ -452,6 +775,10 @@ struct FilterParams: Equatable, Codable {
         skinSmooth > 0.005 ||
         skinBrighten > 0.005 ||
         rosyTone > 0.005 ||
+        grain > 0.005 ||
+        vignette > 0.005 ||
+        fade > 0.005 ||
+        sepia > 0.005 ||
         hsl.hasChanges
     }
 }
@@ -684,6 +1011,66 @@ final class FilterEngine {
             bloomFilter.radius = isHighRes ? 16.0 : 8.0
             if let out = bloomFilter.outputImage {
                 working = out.cropped(to: input.extent)
+            }
+        }
+
+        // 7B. 復古暖棕／銀鹽單色調（CISepiaTone）
+        if params.sepia > 0.005 {
+            let sepiaFilter = CIFilter.sepiaTone()
+            sepiaFilter.inputImage = working
+            sepiaFilter.intensity = Float(params.sepia)
+            if let out = sepiaFilter.outputImage {
+                working = out.cropped(to: input.extent)
+            }
+        }
+
+        // 7C. 復古霧感褪色黑階（抬升暗部黑點，呈現膠片／寶麗來柔霧感）
+        if params.fade > 0.005 {
+            let fadeCurve = CIFilter(name: "CIToneCurve")
+            let lift = CGFloat(params.fade * 0.16)
+            fadeCurve?.setValue(working, forKey: kCIInputImageKey)
+            fadeCurve?.setValue(CIVector(x: 0.0, y: lift), forKey: "inputPoint0")
+            fadeCurve?.setValue(CIVector(x: 0.25, y: 0.25 + lift * 0.65), forKey: "inputPoint1")
+            fadeCurve?.setValue(CIVector(x: 0.50, y: 0.50 + lift * 0.22), forKey: "inputPoint2")
+            fadeCurve?.setValue(CIVector(x: 0.75, y: 0.75), forKey: "inputPoint3")
+            fadeCurve?.setValue(CIVector(x: 1.0, y: 1.0 - lift * 0.15), forKey: "inputPoint4")
+            if let out = fadeCurve?.outputImage {
+                working = out.cropped(to: input.extent)
+            }
+        }
+
+        // 7D. 電影暗角（CIVignette）
+        if params.vignette > 0.005 {
+            let vig = CIFilter.vignette()
+            vig.inputImage = working
+            vig.intensity = Float(params.vignette * 1.9)
+            vig.radius = 1.6
+            if let out = vig.outputImage {
+                working = out.cropped(to: input.extent)
+            }
+        }
+
+        // 7E. 底片顆粒（GPU CIRandomGenerator 單色雜訊柔光疊加）
+        if params.grain > 0.005 {
+            if let noiseImg = CIFilter.randomGenerator().outputImage?.cropped(to: input.extent) {
+                let monoNoise = CIFilter.colorControls()
+                monoNoise.inputImage = noiseImg
+                monoNoise.saturation = 0.0
+                monoNoise.contrast = 1.15
+                if let grayGrain = monoNoise.outputImage?.cropped(to: input.extent) {
+                    let softLight = CIFilter.softLightBlendMode()
+                    softLight.inputImage = grayGrain
+                    softLight.backgroundImage = working
+                    if let grained = softLight.outputImage?.cropped(to: input.extent) {
+                        let mixGrain = CIFilter.dissolveTransition()
+                        mixGrain.inputImage = working
+                        mixGrain.targetImage = grained
+                        mixGrain.time = Float(min(0.45, params.grain * 0.38))
+                        if let out = mixGrain.outputImage {
+                            working = out.cropped(to: input.extent)
+                        }
+                    }
+                }
             }
         }
 
