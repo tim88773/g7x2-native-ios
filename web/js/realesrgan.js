@@ -191,10 +191,15 @@ export class RealESRGANWebEngine {
           }
         }
 
-        const inputTensor = new window.ort.Tensor('float32', tileBuffer, [1, 3, TILE_SIZE, TILE_SIZE]);
+        const inputTensor = new window.ort.Tensor('float32', new Float32Array(tileBuffer), [
+          1,
+          3,
+          TILE_SIZE,
+          TILE_SIZE,
+        ]);
         const outputs = await this.session.run({ [inputName]: inputTensor });
         const outTensor = outputs[outputName];
-        const outData = outTensor.data;
+        const outData = typeof outTensor.getData === 'function' ? await outTensor.getData() : outTensor.data;
 
         const outTileSize = TILE_SIZE * MODEL_SCALE;
         const outArea = outTileSize * outTileSize;
@@ -208,6 +213,8 @@ export class RealESRGANWebEngine {
           dst[dIdx + 2] = Math.max(0, Math.min(255, Math.round(outData[2 * outArea + i] * 255)));
           dst[dIdx + 3] = 255;
         }
+        if (typeof inputTensor.dispose === 'function') inputTensor.dispose();
+        if (typeof outTensor.dispose === 'function') outTensor.dispose();
         tileCtx.putImageData(tileImgData, 0, 0);
 
         // 僅將去除重疊區的核心高畫質塊貼入最終畫布

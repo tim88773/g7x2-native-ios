@@ -652,12 +652,43 @@ input[type="range"] {
   font-weight: 700;
 }
 
+.placeholder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.studio-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-icon-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-icon-btn.active {
+  background: var(--pink-soft);
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
 .studio-stage {
   position: relative;
   width: 100%;
-  min-height: 330px;
-  flex: 1;
-  max-height: 54dvh;
+  height: clamp(280px, 42dvh, 440px);
   background: #121218;
   border-radius: 20px;
   border: 1px solid var(--border);
@@ -689,22 +720,15 @@ input[type="range"] {
   border-radius: 6px;
 }
 
-.studio-canvas {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
 /* Interactive Before / After Compare Slider */
 .compare-container {
-  position: relative;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   touch-action: none;
   cursor: ew-resize;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: #0d0d12;
 }
 
 .compare-canvas {
@@ -719,6 +743,8 @@ input[type="range"] {
 .compare-before-clip {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   clip-path: inset(0 50% 0 0);
   pointer-events: none;
 }
@@ -733,6 +759,28 @@ input[type="range"] {
   transform: translateX(-50%);
   pointer-events: none;
   box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+}
+
+.studio-overlay-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.studio-overlay-bar .chip-btn {
+  pointer-events: auto;
+}
+
+.studio-toggles-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .compare-handle {

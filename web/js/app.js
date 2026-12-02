@@ -43,13 +43,16 @@ const state = {
   activePresetId: BUILTIN_PRESETS[0].id,
   activePresetName: BUILTIN_PRESETS[0].name,
   params: { ...BUILTIN_PRESETS[0].params },
-  lastCapturedCanvas: null,
+  lastCapturedRawCanvas: null,
 
-  // AI Studio state
-  studioSourceCanvas: null,
-  studioResultCanvas: null,
+  // Studio / Photo Editor state
+  studioSourceCanvas: null,  // 匯入或拍攝的原始圖（未套濾鏡／未 AI）
+  studioAIBaseCanvas: null,  // 執行 Real-ESRGAN 後的純 AI 底圖（供隨時自由換濾鏡而不需重算 AI）
+  studioResultCanvas: null,  // 最終呈現與匯出的完成圖（AI底圖或原圖 + 目前濾鏡美肌 + CCD日期）
   studioMode: 'upscale2x',
   studioProcessing: false,
+  studioSplitEnabled: true,
+  studioHoldOriginal: false,
   compareSplit: 0.5,
 };
 
@@ -67,6 +70,7 @@ const el = {
   btnAspect: document.getElementById('btnAspect'),
   btnGrid: document.getElementById('btnGrid'),
   btnTune: document.getElementById('btnTune'),
+  btnStudioTune: document.getElementById('btnStudioTune'),
 
   viewportWrap: document.getElementById('viewportWrap'),
   video: document.getElementById('cameraVideo'),
@@ -74,6 +78,7 @@ const el = {
   cameraPlaceholder: document.getElementById('cameraPlaceholder'),
   cameraPlaceholderText: document.getElementById('cameraPlaceholderText'),
   btnStartCamera: document.getElementById('btnStartCamera'),
+  cameraImportInput: document.getElementById('cameraImportInput'),
   gridOverlay: document.getElementById('gridOverlay'),
   faceBoxesLayer: document.getElementById('faceBoxesLayer'),
   focusRing: document.getElementById('focusRing'),
@@ -119,17 +124,20 @@ const el = {
   studioEmpty: document.getElementById('studioEmpty'),
   studioFileInput: document.getElementById('studioFileInput'),
   studioFileInput2: document.getElementById('studioFileInput2'),
-  studioSingleCanvas: document.getElementById('studioSingleCanvas'),
   compareContainer: document.getElementById('compareContainer'),
   compareBeforeCanvas: document.getElementById('compareBeforeCanvas'),
   compareAfterCanvas: document.getElementById('compareAfterCanvas'),
   compareBeforeClip: document.getElementById('compareBeforeClip'),
   compareDivider: document.getElementById('compareDivider'),
+  compareLeftTag: document.getElementById('compareLeftTag'),
+  compareRightTag: document.getElementById('compareRightTag'),
+  btnToggleSplit: document.getElementById('btnToggleSplit'),
+  btnStudioHoldOrig: document.getElementById('btnStudioHoldOrig'),
+  btnClearAI: document.getElementById('btnClearAI'),
   studioProgressWrap: document.getElementById('studioProgressWrap'),
   studioProgressMsg: document.getElementById('studioProgressMsg'),
   studioProgressPct: document.getElementById('studioProgressPct'),
   studioProgressFill: document.getElementById('studioProgressFill'),
-  studioPresetName: document.getElementById('studioPresetName'),
   aiModeBtns: Array.from(document.querySelectorAll('.ai-mode-btn')),
   chkStudioFilter: document.getElementById('chkStudioFilter'),
   chkStudioDate: document.getElementById('chkStudioDate'),
@@ -162,9 +170,11 @@ function switchTab(tab) {
   el.tabStudio.classList.toggle('active', !isCamera);
   el.cameraView.classList.toggle('active', isCamera);
   el.studioView.classList.toggle('active', !isCamera);
-  el.studioPresetName.textContent = state.activePresetName;
   el.chkStudioDate.checked = state.isDateStamp;
   updateEngineBadge();
+  if (!isCamera && state.studioSourceCanvas) {
+    scheduleStudioReRender();
+  }
 }
 
 el.tabCamera.addEventListener('click', () => switchTab('camera'));
@@ -173,7 +183,7 @@ el.tabStudio.addEventListener('click', () => switchTab('studio'));
 // ==================== Camera Lifecycle ====================
 async function startCamera() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    el.cameraPlaceholderText.textContent = '此瀏覽器或非 HTTPS 環境不支援鏡頭串流，請部署至 GitHub Pages (HTTPS) 或切換到「AI 修復工作坊」直接匯入照片。';
+    el.cameraPlaceholderText.textContent = '此瀏覽器或非 HTTPS 環境不支援鏡頭串流，請點右方「匯入照片修圖」直接使用濾鏡與 Real-ESRGAN。';
     showToast('請使用 HTTPS 網址開啟相機');
     return;
   }
@@ -197,7 +207,7 @@ async function startCamera() {
     showToast(state.isFrontCamera ? '已切換前鏡頭' : '已開啟後鏡頭');
   } catch (err) {
     console.error(err);
-    el.cameraPlaceholderText.textContent = '無法存取相機（請允許相機權限），或直接切換到「AI 修復工作坊」修圖。';
+    el.cameraPlaceholderText.textContent = '無法存取相機（請允許相機權限），或直接點「匯入照片修圖」使用所有濾鏡與 Real-ESRGAN。';
     showToast('相機權限未開啟');
   }
 }
@@ -313,11 +323,15 @@ el.btnGrid.addEventListener('click', () => {
   el.btnGrid.classList.toggle('active', state.showGrid);
 });
 
-el.btnTune.addEventListener('click', () => {
+function toggleTunePanel() {
   state.showTune = !state.showTune;
   el.tunePanel.classList.toggle('hidden', !state.showTune);
   el.btnTune.classList.toggle('active', state.showTune);
-});
+  el.btnStudioTune.classList.toggle('active', state.showTune);
+}
+
+el.btnTune.addEventListener('click', toggleTunePanel);
+el.btnStudioTune.addEventListener('click', toggleTunePanel);
 
 el.btnAutoAI.addEventListener('click', () => {
   state.autoAI = !state.autoAI;
@@ -332,7 +346,7 @@ el.zoomBtns.forEach((btn) => {
   });
 });
 
-// Press-and-hold Original Compare
+// Press-and-hold Original Compare in Camera
 const setCompare = (active) => {
   state.isComparingOriginal = active;
   el.compareBadge.classList.toggle('hidden', !active);
@@ -344,9 +358,11 @@ el.btnCompareHold.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('pointerup', () => {
   if (state.isComparingOriginal) setCompare(false);
+  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
 });
 window.addEventListener('pointercancel', () => {
   if (state.isComparingOriginal) setCompare(false);
+  if (state.studioHoldOriginal) setStudioHoldOriginal(false);
 });
 
 // Tap to Focus Visual Ring
@@ -362,7 +378,18 @@ el.previewCanvas.addEventListener('click', (e) => {
   focusTimeout = setTimeout(() => el.focusRing.classList.add('hidden'), 1100);
 });
 
-// ==================== Tune Sliders & Custom Presets ====================
+// ==================== Shared Tune Sliders & Custom Presets ====================
+let studioRenderTimer = null;
+function scheduleStudioReRender(immediate = false) {
+  if (!state.studioSourceCanvas || state.studioProcessing) return;
+  clearTimeout(studioRenderTimer);
+  if (immediate) {
+    renderStudioFilteredPreview();
+  } else {
+    studioRenderTimer = setTimeout(() => renderStudioFilteredPreview(), 90);
+  }
+}
+
 function syncSlidersFromState() {
   const p = state.params;
   el.slIntensity.value = p.intensity;
@@ -387,26 +414,32 @@ function syncSlidersFromState() {
 el.slIntensity.addEventListener('input', (e) => {
   state.params.intensity = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 el.slSkinSmooth.addEventListener('input', (e) => {
   state.params.skinSmooth = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 el.slSharpen.addEventListener('input', (e) => {
   state.params.sharpen = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 el.slBloom.addEventListener('input', (e) => {
   state.params.bloom = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 el.slExposure.addEventListener('input', (e) => {
   state.params.exposure = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 el.slEvBias.addEventListener('input', (e) => {
   state.evBias = parseFloat(e.target.value);
   syncSlidersFromState();
+  scheduleStudioReRender();
 });
 
 el.btnToggleFace.addEventListener('click', () => {
@@ -415,14 +448,19 @@ el.btnToggleFace.addEventListener('click', () => {
   el.btnToggleFace.textContent = state.isFaceTracking ? '人臉對焦 ✓' : '人臉對焦';
 });
 
-el.btnToggleDate.classList.add('orange');
-el.btnToggleDate.addEventListener('click', () => {
-  state.isDateStamp = !state.isDateStamp;
-  el.btnToggleDate.classList.toggle('active', state.isDateStamp);
-  el.btnToggleDate.textContent = state.isDateStamp ? 'CCD日期 ✓' : 'CCD日期';
+function setDateStampState(enabled) {
+  state.isDateStamp = enabled;
+  el.btnToggleDate.classList.toggle('active', enabled);
+  el.btnToggleDate.textContent = enabled ? 'CCD日期 ✓' : 'CCD日期';
+  el.chkStudioDate.checked = enabled;
   el.ccdPreviewStamp.textContent = formatCCDDate();
-  el.ccdPreviewStamp.classList.toggle('hidden', !state.isDateStamp);
-});
+  el.ccdPreviewStamp.classList.toggle('hidden', !enabled);
+  scheduleStudioReRender(true);
+}
+
+el.btnToggleDate.addEventListener('click', () => setDateStampState(!state.isDateStamp));
+el.chkStudioDate.addEventListener('change', (e) => setDateStampState(e.target.checked));
+el.chkStudioFilter.addEventListener('change', () => scheduleStudioReRender(true));
 
 el.btnResetParams.addEventListener('click', () => {
   const found =
@@ -432,6 +470,7 @@ el.btnResetParams.addEventListener('click', () => {
   state.params = { ...found.params };
   state.evBias = 0;
   syncSlidersFromState();
+  scheduleStudioReRender(true);
   showToast('已重設參數');
 });
 
@@ -448,6 +487,7 @@ el.btnConfirmModal.addEventListener('click', () => {
   state.activePresetName = saved.name;
   el.savePresetModal.classList.add('hidden');
   renderPresetStrip();
+  scheduleStudioReRender(true);
   showToast(`已儲存配方：${saved.name}`);
 });
 
@@ -466,6 +506,13 @@ function renderPresetStrip() {
       state.params = { ...preset.params };
       syncSlidersFromState();
       renderPresetStrip();
+      // 若在修圖模式且使用者手動點了非原圖濾鏡，自動勾選套濾鏡並立即更新預覽
+      if (state.activeTab === 'studio' && state.studioSourceCanvas) {
+        if (preset.id !== 'original') {
+          el.chkStudioFilter.checked = true;
+        }
+        scheduleStudioReRender(true);
+      }
     });
 
     if (preset.isCustom && isActive) {
@@ -481,6 +528,7 @@ function renderPresetStrip() {
         state.params = { ...BUILTIN_PRESETS[0].params };
         syncSlidersFromState();
         renderPresetStrip();
+        scheduleStudioReRender(true);
         showToast('已刪除自訂配方');
       });
       btn.appendChild(del);
@@ -544,11 +592,9 @@ async function performCapture() {
     await new Promise((r) => setTimeout(r, 260));
   }
 
-  // 快門白閃動畫
   el.shutterFlashOverlay.classList.add('flash');
   setTimeout(() => el.shutterFlashOverlay.classList.remove('flash'), 110);
 
-  // 擷取高解析度原始畫面（依畫幅與變焦裁切）
   const vw = el.video.videoWidth;
   const vh = el.video.videoHeight;
   const aspect = ASPECT_MODES[state.aspectIndex].ratio;
@@ -579,19 +625,18 @@ async function performCapture() {
     el.screenFlashOverlay.classList.add('hidden');
   }
 
-  // 套用高精度濾鏡與分層美肌
+  state.lastCapturedRawCanvas = rawCanvas;
+
   const filteredCanvas = applyHighResFilterPipeline(rawCanvas, state.params, {
     evBias: state.evBias,
-    dateStamp: !state.autoAI && state.isDateStamp,
+    dateStamp: state.isDateStamp,
   });
 
-  state.lastCapturedCanvas = filteredCanvas;
   el.lastThumbImg.src = filteredCanvas.toDataURL('image/jpeg', 0.85);
   el.lastThumbImg.classList.remove('hidden');
   el.lastThumbIcon.classList.add('hidden');
 
   if (state.autoAI) {
-    // 直接帶進 AI 修復工作坊執行 Real-ESRGAN 1x 超清晰強化
     loadCanvasIntoStudio(rawCanvas);
     state.studioMode = 'restore1x';
     syncStudioModeButtons();
@@ -603,13 +648,13 @@ async function performCapture() {
 }
 
 el.btnLastThumb.addEventListener('click', () => {
-  if (state.lastCapturedCanvas) {
-    loadCanvasIntoStudio(state.lastCapturedCanvas);
+  if (state.lastCapturedRawCanvas) {
+    loadCanvasIntoStudio(state.lastCapturedRawCanvas);
   }
   switchTab('studio');
 });
 
-// ==================== AI Studio Logic ====================
+// ==================== Studio / Photo Editor + Real-ESRGAN ====================
 function updateEngineBadge() {
   const status = aiEngine.getBackendStatus();
   el.engineDot.className = `status-dot ${status.state}`;
@@ -627,7 +672,8 @@ function loadFileIntoStudio(file) {
     canvas.height = img.naturalHeight;
     canvas.getContext('2d').drawImage(img, 0, 0);
     loadCanvasIntoStudio(canvas);
-    showToast(`已載入照片（${canvas.width}×${canvas.height}）`);
+    switchTab('studio');
+    showToast(`已載入照片（${canvas.width}×${canvas.height}），可自由切換濾鏡或執行 AI 強化`);
   };
   img.onerror = () => {
     URL.revokeObjectURL(url);
@@ -638,23 +684,146 @@ function loadFileIntoStudio(file) {
 
 function loadCanvasIntoStudio(canvas) {
   state.studioSourceCanvas = canvas;
+  state.studioAIBaseCanvas = null;
   state.studioResultCanvas = null;
+  state.studioSplitEnabled = true;
+  state.studioHoldOriginal = false;
 
   el.studioEmpty.classList.add('hidden');
-  el.compareContainer.classList.add('hidden');
-  el.studioSingleCanvas.classList.remove('hidden');
-
-  el.studioSingleCanvas.width = canvas.width;
-  el.studioSingleCanvas.height = canvas.height;
-  el.studioSingleCanvas.getContext('2d').drawImage(canvas, 0, 0);
-
-  el.studioDimLabel.textContent = `${canvas.width} × ${canvas.height}`;
+  el.compareContainer.classList.remove('hidden');
+  el.btnClearAI.classList.add('hidden');
   el.btnRunAI.disabled = false;
-  el.btnSaveStudio.classList.add('hidden');
+  el.btnSaveStudio.classList.remove('hidden');
+
+  renderStudioFilteredPreview();
 }
 
-el.studioFileInput.addEventListener('change', (e) => loadFileIntoStudio(e.target.files?.[0]));
-el.studioFileInput2.addEventListener('change', (e) => loadFileIntoStudio(e.target.files?.[0]));
+/**
+ * 即時將目前的濾鏡、美肌、曝光與 CCD 日期套用在「AI 底圖（若有）或原始圖」上，
+ * 並同步更新左右滑動比對原圖！
+ */
+function renderStudioFilteredPreview() {
+  if (!state.studioSourceCanvas) return;
+
+  const baseCanvas = state.studioAIBaseCanvas || state.studioSourceCanvas;
+  const useFilter = el.chkStudioFilter.checked;
+  const useDate = el.chkStudioDate.checked;
+  const origPreset = BUILTIN_PRESETS[BUILTIN_PRESETS.length - 1].params;
+
+  const rendered = applyHighResFilterPipeline(
+    baseCanvas,
+    useFilter ? state.params : origPreset,
+    {
+      evBias: useFilter ? state.evBias : 0,
+      dateStamp: useDate,
+    }
+  );
+
+  state.studioResultCanvas = rendered;
+  updateCompareCanvases(state.studioSourceCanvas, rendered);
+
+  const hasAI = Boolean(state.studioAIBaseCanvas);
+  const rightLabel = hasAI
+    ? (useFilter ? `Real-ESRGAN + ${state.activePresetName}` : 'Real-ESRGAN AI')
+    : (useFilter ? state.activePresetName : '原圖');
+  el.compareRightTag.textContent = rightLabel;
+  el.studioDimLabel.textContent = `${rendered.width} × ${rendered.height}`;
+  el.btnClearAI.classList.toggle('hidden', !hasAI);
+}
+
+function updateCompareCanvases(beforeCanvas, afterCanvas) {
+  // 預覽畫布限制最大邊 2048 確保拖拉滑桿 60fps 極致順暢（匯出仍使用完整 studioResultCanvas 全解析度）
+  const maxPrev = 2048;
+  const scale = Math.min(1, maxPrev / Math.max(afterCanvas.width, afterCanvas.height));
+  const w = Math.max(1, Math.round(afterCanvas.width * scale));
+  const h = Math.max(1, Math.round(afterCanvas.height * scale));
+
+  el.compareAfterCanvas.width = w;
+  el.compareAfterCanvas.height = h;
+  const aCtx = el.compareAfterCanvas.getContext('2d');
+  aCtx.imageSmoothingEnabled = true;
+  aCtx.imageSmoothingQuality = 'high';
+  aCtx.drawImage(afterCanvas, 0, 0, w, h);
+
+  el.compareBeforeCanvas.width = w;
+  el.compareBeforeCanvas.height = h;
+  const bCtx = el.compareBeforeCanvas.getContext('2d');
+  bCtx.imageSmoothingEnabled = true;
+  bCtx.imageSmoothingQuality = 'high';
+  bCtx.drawImage(beforeCanvas, 0, 0, w, h);
+
+  applyCompareVisualState();
+}
+
+function applyCompareVisualState() {
+  if (state.studioHoldOriginal) {
+    // 按住看 100% 原圖
+    el.compareBeforeClip.style.clipPath = 'inset(0 0% 0 0)';
+    el.compareDivider.classList.add('hidden');
+    el.compareLeftTag.classList.remove('hidden');
+    el.compareRightTag.classList.add('hidden');
+    return;
+  }
+
+  if (!state.studioSplitEnabled) {
+    // 關閉對比滑桿 -> 顯示 100% 處理後成果
+    el.compareBeforeClip.style.clipPath = 'inset(0 100% 0 0)';
+    el.compareDivider.classList.add('hidden');
+    el.compareLeftTag.classList.add('hidden');
+    el.compareRightTag.classList.remove('hidden');
+    el.btnToggleSplit.classList.remove('active');
+    el.btnToggleSplit.textContent = '◧ 對比滑桿：關';
+    return;
+  }
+
+  // 開啟左右滑動對比
+  const pct = state.compareSplit * 100;
+  el.compareBeforeClip.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+  el.compareDivider.style.left = `${pct}%`;
+  el.compareDivider.classList.remove('hidden');
+  el.compareLeftTag.classList.remove('hidden');
+  el.compareRightTag.classList.remove('hidden');
+  el.btnToggleSplit.classList.add('active');
+  el.btnToggleSplit.textContent = '◧ 對比滑桿：開';
+}
+
+function setCompareSplit(ratio) {
+  state.compareSplit = Math.max(0.03, Math.min(0.97, ratio));
+  if (!state.studioSplitEnabled) state.studioSplitEnabled = true;
+  applyCompareVisualState();
+}
+
+function setStudioHoldOriginal(active) {
+  state.studioHoldOriginal = active;
+  el.btnStudioHoldOrig.classList.toggle('active', active);
+  applyCompareVisualState();
+}
+
+el.btnToggleSplit.addEventListener('click', (e) => {
+  e.stopPropagation();
+  state.studioSplitEnabled = !state.studioSplitEnabled;
+  applyCompareVisualState();
+});
+
+el.btnStudioHoldOrig.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  setStudioHoldOriginal(true);
+});
+
+el.btnClearAI.addEventListener('click', () => {
+  state.studioAIBaseCanvas = null;
+  renderStudioFilteredPreview();
+  showToast('已還原為未使用 AI 的原圖底層');
+});
+
+// File inputs (clear value on click so selecting same file again triggers change)
+[el.cameraImportInput, el.studioFileInput, el.studioFileInput2].forEach((inp) => {
+  inp.addEventListener('click', () => {
+    inp.value = '';
+  });
+  inp.addEventListener('change', (e) => loadFileIntoStudio(e.target.files?.[0]));
+});
 
 function syncStudioModeButtons() {
   el.aiModeBtns.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.studioMode));
@@ -673,7 +842,7 @@ el.btnRunAI.addEventListener('click', () => {
     aiEngine.cancel();
     state.studioProcessing = false;
     el.btnRunAI.classList.remove('cancel');
-    el.btnRunAI.textContent = '✨ 開始 Real-ESRGAN 強化';
+    el.btnRunAI.textContent = '✨ 執行 Real-ESRGAN AI 強化';
     el.studioProgressWrap.classList.add('hidden');
     showToast('已取消 AI 運算');
     return;
@@ -687,43 +856,33 @@ async function runStudioAI() {
   state.studioProcessing = true;
   el.btnRunAI.classList.add('cancel');
   el.btnRunAI.textContent = '✕ 取消運算';
-  el.btnSaveStudio.classList.add('hidden');
   el.studioProgressWrap.classList.remove('hidden');
   updateProgress(0.02, '啟動 Real-ESRGAN v3...');
 
   try {
-    let result = await aiEngine.enhance(state.studioSourceCanvas, state.studioMode, (pct, msg) => {
+    const aiBase = await aiEngine.enhance(state.studioSourceCanvas, state.studioMode, (pct, msg) => {
       updateProgress(pct, msg);
       updateEngineBadge();
     });
 
-    if (!result) return;
+    if (!aiBase) return;
 
-    if (el.chkStudioFilter.checked || el.chkStudioDate.checked) {
-      updateProgress(0.99, '套用林襄／G7x2 濾鏡與透亮美肌...');
-      await new Promise((r) => setTimeout(r, 15));
-      result = applyHighResFilterPipeline(
-        result,
-        el.chkStudioFilter.checked ? state.params : BUILTIN_PRESETS[BUILTIN_PRESETS.length - 1].params,
-        {
-          evBias: el.chkStudioFilter.checked ? state.evBias : 0,
-          dateStamp: el.chkStudioDate.checked,
-        }
-      );
-    }
+    state.studioAIBaseCanvas = aiBase;
+    state.studioSplitEnabled = true;
+    state.compareSplit = 0.5;
+    updateProgress(0.99, '合成濾鏡與高畫質對比圖...');
+    await new Promise((r) => setTimeout(r, 15));
 
-    state.studioResultCanvas = result;
-    showCompareResult(state.studioSourceCanvas, result);
-    el.studioDimLabel.textContent = `${result.width} × ${result.height}`;
+    renderStudioFilteredPreview();
     el.btnSaveStudio.classList.remove('hidden');
-    showToast('Real-ESRGAN 強化完成！左右拖曳對比前後畫質');
+    showToast('Real-ESRGAN 完成！左右拖曳對比，下方也可隨時換濾鏡');
   } catch (err) {
     console.error(err);
     showToast('AI 處理發生錯誤，請重試');
   } finally {
     state.studioProcessing = false;
     el.btnRunAI.classList.remove('cancel');
-    el.btnRunAI.textContent = '✨ 開始 Real-ESRGAN 強化';
+    el.btnRunAI.textContent = '✨ 執行 Real-ESRGAN AI 強化';
     setTimeout(() => el.studioProgressWrap.classList.add('hidden'), 600);
     updateEngineBadge();
   }
@@ -736,35 +895,7 @@ function updateProgress(pct, msg) {
   el.studioProgressFill.style.width = `${p}%`;
 }
 
-function showCompareResult(beforeCanvas, afterCanvas) {
-  el.studioSingleCanvas.classList.add('hidden');
-  el.compareContainer.classList.remove('hidden');
-
-  // 兩張圖統一繪製在相同解析度座標上，確保對比滑桿嚴絲合縫對齊
-  const w = afterCanvas.width;
-  const h = afterCanvas.height;
-
-  el.compareAfterCanvas.width = w;
-  el.compareAfterCanvas.height = h;
-  el.compareAfterCanvas.getContext('2d').drawImage(afterCanvas, 0, 0, w, h);
-
-  el.compareBeforeCanvas.width = w;
-  el.compareBeforeCanvas.height = h;
-  const bCtx = el.compareBeforeCanvas.getContext('2d');
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.drawImage(beforeCanvas, 0, 0, w, h);
-
-  setCompareSplit(0.5);
-}
-
-function setCompareSplit(ratio) {
-  const clamped = Math.max(0.03, Math.min(0.97, ratio));
-  state.compareSplit = clamped;
-  const pct = clamped * 100;
-  el.compareBeforeClip.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
-  el.compareDivider.style.left = `${pct}%`;
-}
-
+// Dragging compare slider
 let isDraggingCompare = false;
 const updateCompareFromPointer = (clientX) => {
   const rect = el.compareContainer.getBoundingClientRect();
@@ -772,6 +903,7 @@ const updateCompareFromPointer = (clientX) => {
 };
 
 el.compareContainer.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
   isDraggingCompare = true;
   el.compareContainer.setPointerCapture(e.pointerId);
   updateCompareFromPointer(e.clientX);
@@ -789,7 +921,8 @@ el.compareContainer.addEventListener('pointercancel', () => {
 
 el.btnSaveStudio.addEventListener('click', async () => {
   if (!state.studioResultCanvas) return;
-  await exportCanvasImage(state.studioResultCanvas, `FlashCamG7_RealESRGAN_${Date.now()}.jpg`);
+  const suffix = state.studioAIBaseCanvas ? 'RealESRGAN' : state.activePresetName;
+  await exportCanvasImage(state.studioResultCanvas, `FlashCamG7_${suffix}_${Date.now()}.jpg`);
 });
 
 async function exportCanvasImage(canvas, filename) {
@@ -799,7 +932,6 @@ async function exportCanvasImage(canvas, filename) {
     return;
   }
 
-  // 優先使用 iOS Safari 原生分享選單（可一鍵存進 iPhone 相簿）
   const file = new File([blob], filename, { type: 'image/jpeg' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
@@ -811,7 +943,6 @@ async function exportCanvasImage(canvas, filename) {
     }
   }
 
-  // 桌面瀏覽器直接下載 JPEG
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

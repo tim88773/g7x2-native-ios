@@ -14,7 +14,7 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 頂部模式切換與狀態 -->
+    <!-- 頂部模式切換 -->
     <header class="app-header">
       <div class="brand">
         <span class="brand-dot"></span>
@@ -23,13 +23,12 @@
       </div>
       <nav class="mode-tabs" role="tablist">
         <button id="tabCamera" class="mode-tab active" role="tab" aria-selected="true">即時相機</button>
-        <button id="tabStudio" class="mode-tab" role="tab" aria-selected="false">AI 修復工作坊</button>
+        <button id="tabStudio" class="mode-tab" role="tab" aria-selected="false">修圖 / AI 修復</button>
       </nav>
     </header>
 
     <!-- ===================== 模式 1：即時濾鏡相機 ===================== -->
     <main id="cameraView" class="view active">
-      <!-- 頂部相機工具列 -->
       <div class="toolbar">
         <button id="btnScreenFlash" class="pill-btn" title="自拍螢幕柔光補光">
           <span class="icon">☀</span><span id="labelScreenFlash">柔光:粉</span>
@@ -42,40 +41,33 @@
         <button id="btnTune" class="icon-btn" title="濾鏡與美肌微調">🎛</button>
       </div>
 
-      <!-- 取景器 -->
       <div id="viewportWrap" class="viewport-wrap ratio-3x4">
         <video id="cameraVideo" autoplay playsinline muted class="hidden-video"></video>
         <canvas id="previewCanvas" class="preview-canvas"></canvas>
 
-        <!-- 相機未啟動／提示層 -->
         <div id="cameraPlaceholder" class="camera-placeholder">
           <div class="placeholder-icon">📷</div>
-          <p id="cameraPlaceholderText">點擊下方開啟相機，或直接切到「AI 修復工作坊」匯入相簿照片</p>
-          <button id="btnStartCamera" class="primary-pill">開啟相機權限</button>
+          <p id="cameraPlaceholderText">點擊開啟即時濾鏡相機，或直接匯入相簿照片套用林襄濾鏡 ＋ Real-ESRGAN 畫質修復</p>
+          <div class="placeholder-actions">
+            <button id="btnStartCamera" class="primary-pill">開啟相機權限</button>
+            <label class="secondary-pill file-label">
+              🖼 匯入照片修圖
+              <input id="cameraImportInput" type="file" accept="image/*" hidden />
+            </label>
+          </div>
         </div>
 
-        <!-- 九宮格輔助線 -->
         <div id="gridOverlay" class="grid-overlay hidden"></div>
-
-        <!-- 人臉偵測追蹤框容器 -->
         <div id="faceBoxesLayer" class="face-boxes-layer"></div>
-
-        <!-- 點擊對焦框 -->
         <div id="focusRing" class="focus-ring hidden"></div>
-
-        <!-- CCD 日期預覽 -->
         <div id="ccdPreviewStamp" class="ccd-stamp hidden">'26  12  02</div>
-
-        <!-- 原圖對比浮標 -->
         <div id="compareBadge" class="compare-badge hidden">原圖</div>
 
-        <!-- 倒數大數字浮層 -->
         <div id="countdownOverlay" class="countdown-overlay hidden">
           <div id="countdownNumber" class="countdown-number">3</div>
           <div class="countdown-hint">點擊快門可取消</div>
         </div>
 
-        <!-- 底部取景快捷列 -->
         <div class="viewport-bottom-bar">
           <button id="btnAutoAI" class="chip-btn" title="拍完自動執行 Real-ESRGAN 畫質修復">✨ AI超清</button>
 
@@ -89,52 +81,9 @@
         </div>
       </div>
 
-      <!-- 可展開濾鏡與美肌微調面板 -->
-      <section id="tunePanel" class="tune-panel hidden">
-        <div class="tune-header">
-          <span class="tune-title">濾鏡、美肌與相機微調</span>
-          <div class="tune-actions">
-            <button id="btnToggleFace" class="mini-toggle active">人臉對焦 ✓</button>
-            <button id="btnToggleDate" class="mini-toggle">CCD日期</button>
-            <button id="btnSavePreset" class="mini-link">存配方</button>
-            <button id="btnResetParams" class="mini-link muted">重設</button>
-          </div>
-        </div>
-
-        <div class="slider-grid">
-          <label class="slider-item">
-            <div class="slider-meta"><span>濾鏡強度</span><strong id="valIntensity">30%</strong></div>
-            <input id="slIntensity" type="range" min="0" max="1" step="0.01" value="0.30" />
-          </label>
-          <label class="slider-item">
-            <div class="slider-meta"><span>透亮美肌</span><strong id="valSkinSmooth">32%</strong></div>
-            <input id="slSkinSmooth" type="range" min="0" max="1" step="0.01" value="0.32" />
-          </label>
-          <label class="slider-item">
-            <div class="slider-meta"><span>清晰銳化</span><strong id="valSharpen">+30</strong></div>
-            <input id="slSharpen" type="range" min="0" max="0.6" step="0.01" value="0.30" />
-          </label>
-          <label class="slider-item">
-            <div class="slider-meta"><span>奶油柔光</span><strong id="valBloom">16%</strong></div>
-            <input id="slBloom" type="range" min="0" max="0.5" step="0.01" value="0.16" />
-          </label>
-          <label class="slider-item">
-            <div class="slider-meta"><span>畫面亮度</span><strong id="valExposure">+0.24</strong></div>
-            <input id="slExposure" type="range" min="-0.4" max="0.7" step="0.01" value="0.24" />
-          </label>
-          <label class="slider-item">
-            <div class="slider-meta"><span>曝光 EV</span><strong id="valEvBias">+0.0</strong></div>
-            <input id="slEvBias" type="range" min="-1.5" max="1.5" step="0.1" value="0" />
-          </label>
-        </div>
-      </section>
-
-      <!-- 濾鏡預設列（內建 + 自訂） -->
-      <div id="presetStrip" class="preset-strip" role="listbox" aria-label="濾鏡風格"></div>
-
       <!-- 底部快門列 -->
       <div class="shutter-row">
-        <button id="btnLastThumb" class="thumb-btn" title="開啟最近拍攝照片到 AI 修復工作坊">
+        <button id="btnLastThumb" class="thumb-btn" title="開啟照片到修圖 / AI 修復工作坊">
           <img id="lastThumbImg" class="hidden" alt="最近拍攝縮圖" />
           <span id="lastThumbIcon">🖼</span>
         </button>
@@ -147,32 +96,32 @@
       </div>
     </main>
 
-    <!-- ===================== 模式 2：Real-ESRGAN AI 修復工作坊 ===================== -->
+    <!-- ===================== 模式 2：修圖 ＋ Real-ESRGAN AI 修復工作坊 ===================== -->
     <main id="studioView" class="view">
       <div class="studio-status-bar">
         <div class="engine-pill">
           <span id="engineDot" class="status-dot idle"></span>
           <span id="engineLabel">Real-ESRGAN v3 · 待命</span>
         </div>
-        <span id="studioDimLabel" class="dim-label mono">-- × --</span>
+        <div class="studio-bar-right">
+          <span id="studioDimLabel" class="dim-label mono">-- × --</span>
+          <button id="btnStudioTune" class="mini-icon-btn" title="濾鏡與美肌微調">🎛</button>
+        </div>
       </div>
 
       <!-- 預覽與互動前後對比區 -->
       <div id="studioStage" class="studio-stage">
         <div id="studioEmpty" class="studio-empty">
           <div class="placeholder-icon">✨</div>
-          <h2>Real-ESRGAN AI 畫質修復工作坊</h2>
-          <p>匯入模糊、低解析、壓縮過的舊照片，或剛剛拍好的照片，透過開源 <code>realesr-general-x4v3</code> 模型在瀏覽器本機離線重建清晰細節。</p>
+          <h2>相簿濾鏡修圖 ＋ Real-ESRGAN AI 修復</h2>
+          <p>匯入任意照片，可即時切換林襄／G7x2 濾鏡、調整美肌銳化、左右拖曳比對原圖，並一鍵執行開源 <code>Real-ESRGAN</code> 超解析修復。</p>
           <label class="primary-pill file-label">
             從相簿／檔案選擇照片
             <input id="studioFileInput" type="file" accept="image/*" hidden />
           </label>
         </div>
 
-        <!-- 單圖顯示（修復前） -->
-        <canvas id="studioSingleCanvas" class="studio-canvas hidden"></canvas>
-
-        <!-- 左右滑動前後對比（修復後） -->
+        <!-- 互動左右滑動對比檢視器（載入照片後立即啟用！） -->
         <div id="compareContainer" class="compare-container hidden">
           <canvas id="compareAfterCanvas" class="compare-canvas"></canvas>
           <div id="compareBeforeClip" class="compare-before-clip">
@@ -181,8 +130,14 @@
           <div id="compareDivider" class="compare-divider">
             <div class="compare-handle">⇄</div>
           </div>
-          <span class="compare-tag left">原圖</span>
-          <span class="compare-tag right">Real-ESRGAN AI</span>
+          <span id="compareLeftTag" class="compare-tag left">原圖</span>
+          <span id="compareRightTag" class="compare-tag right">林襄完整版</span>
+
+          <!-- 畫面底部快捷操作：切換對比滑桿 / 按住看原圖 -->
+          <div class="studio-overlay-bar">
+            <button id="btnToggleSplit" class="chip-btn active">◧ 對比滑桿：開</button>
+            <button id="btnStudioHoldOrig" class="chip-btn">👁 按住看原圖</button>
+          </div>
         </div>
       </div>
 
@@ -197,48 +152,90 @@
         </div>
       </div>
 
-      <!-- AI 修復控制台 -->
+      <!-- AI 修復與匯出控制區 -->
       <section class="studio-controls">
         <div class="studio-top-actions">
           <label class="secondary-pill file-label">
             ＋ 換一張照片
             <input id="studioFileInput2" type="file" accept="image/*" hidden />
           </label>
-          <span class="active-preset-tag">目前濾鏡：<strong id="studioPresetName">林襄完整版</strong></span>
+          <button id="btnClearAI" class="mini-link muted hidden">還原 AI 前原圖</button>
+          <div class="studio-toggles-inline">
+            <label class="switch-label">
+              <input id="chkStudioFilter" type="checkbox" checked />
+              <span>套濾鏡美肌</span>
+            </label>
+            <label class="switch-label">
+              <input id="chkStudioDate" type="checkbox" />
+              <span>CCD 日期</span>
+            </label>
+          </div>
         </div>
 
         <div class="mode-grid">
           <button class="ai-mode-btn" data-mode="restore1x">
             <strong>AI 修復 1x</strong>
-            <span>去糊降噪 · 維持原尺寸</span>
+            <span>去糊降噪 · 原尺寸</span>
           </button>
           <button class="ai-mode-btn active" data-mode="upscale2x">
             <strong>AI 超清 2x</strong>
-            <span>2 倍超解析 · 人像推薦</span>
+            <span>2 倍超解析 · 推薦</span>
           </button>
           <button class="ai-mode-btn" data-mode="upscale4x">
             <strong>AI 極致 4x</strong>
-            <span>Real-ESRGAN 4 倍放大</span>
+            <span>Real-ESRGAN 4x</span>
           </button>
         </div>
 
-        <div class="studio-toggles">
-          <label class="switch-label">
-            <input id="chkStudioFilter" type="checkbox" checked />
-            <span>同步套用濾鏡與美肌</span>
-          </label>
-          <label class="switch-label">
-            <input id="chkStudioDate" type="checkbox" />
-            <span>加上復古 CCD 日期</span>
-          </label>
-        </div>
-
         <div class="studio-cta-row">
-          <button id="btnRunAI" class="cta-primary" disabled>✨ 開始 Real-ESRGAN 強化</button>
-          <button id="btnSaveStudio" class="cta-secondary hidden">⬇ 儲存／分享照片</button>
+          <button id="btnRunAI" class="cta-primary" disabled>✨ 執行 Real-ESRGAN AI 強化</button>
+          <button id="btnSaveStudio" class="cta-secondary hidden">⬇ 儲存／分享</button>
         </div>
       </section>
     </main>
+
+    <!-- ===================== 共用濾鏡微調面板與預設列（相機 & 修圖工作坊皆隨時可用！） ===================== -->
+    <section id="tunePanel" class="tune-panel hidden">
+      <div class="tune-header">
+        <span class="tune-title">濾鏡、美肌與相機微調</span>
+        <div class="tune-actions">
+          <button id="btnToggleFace" class="mini-toggle active">人臉對焦 ✓</button>
+          <button id="btnToggleDate" class="mini-toggle orange">CCD日期</button>
+          <button id="btnSavePreset" class="mini-link">存配方</button>
+          <button id="btnResetParams" class="mini-link muted">重設</button>
+        </div>
+      </div>
+
+      <div class="slider-grid">
+        <label class="slider-item">
+          <div class="slider-meta"><span>濾鏡強度</span><strong id="valIntensity">30%</strong></div>
+          <input id="slIntensity" type="range" min="0" max="1" step="0.01" value="0.30" />
+        </label>
+        <label class="slider-item">
+          <div class="slider-meta"><span>透亮美肌</span><strong id="valSkinSmooth">32%</strong></div>
+          <input id="slSkinSmooth" type="range" min="0" max="1" step="0.01" value="0.32" />
+        </label>
+        <label class="slider-item">
+          <div class="slider-meta"><span>清晰銳化</span><strong id="valSharpen">+30</strong></div>
+          <input id="slSharpen" type="range" min="0" max="0.6" step="0.01" value="0.30" />
+        </label>
+        <label class="slider-item">
+          <div class="slider-meta"><span>奶油柔光</span><strong id="valBloom">16%</strong></div>
+          <input id="slBloom" type="range" min="0" max="0.5" step="0.01" value="0.16" />
+        </label>
+        <label class="slider-item">
+          <div class="slider-meta"><span>畫面亮度</span><strong id="valExposure">+0.24</strong></div>
+          <input id="slExposure" type="range" min="-0.4" max="0.7" step="0.01" value="0.24" />
+        </label>
+        <label class="slider-item">
+          <div class="slider-meta"><span>曝光 EV</span><strong id="valEvBias">+0.0</strong></div>
+          <input id="slEvBias" type="range" min="-1.5" max="1.5" step="0.1" value="0" />
+        </label>
+      </div>
+    </section>
+
+    <!-- 共用濾鏡預設列（即時相機與修圖／AI工作坊都可直接點選切換！） -->
+    <div id="presetStrip" class="preset-strip" role="listbox" aria-label="濾鏡風格"></div>
 
     <!-- 全螢幕前鏡頭柔光補光環 -->
     <div id="screenFlashOverlay" class="screen-flash-overlay hidden"></div>
